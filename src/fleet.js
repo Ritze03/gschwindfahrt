@@ -22,11 +22,11 @@ function tagTexture(name) {
 export function launchArc(a, pv, kind, out) {
   const flip = kind === 'flip';
   const r0 = flip ? 0.3 * pv + 7 : 0.2 * pv + 5;   // speed ahead of the player at launch
-  const T = flip ? 1.5 : 1.1, b = (2.5 + r0 * T) / (T * T);
+  const T = flip ? 1.5 : 1.1, b = ((flip ? 22.5 : 2.5) + r0 * T) / (T * T);
   const g = flip ? 21 : 16, vy = g * T / 2;   // peak = g*T^2/8: about 5.9 m / 2.4 m
   out.ds = pv * a + 2.5 + r0 * a - b * a * a;
   out.h = Math.max(0, vy * a - 0.5 * g * a * a);
-  out.dx = (flip ? 2.5 : 9) * a;
+  out.dx = (flip ? 0.8 : 9) * a;
   out.tumble = flip ? 2 * Math.PI * Math.min(a / T, 1) : 0;
   out.spin = flip ? 0 : Math.min(a, 1.8) * 7;
   return out;
