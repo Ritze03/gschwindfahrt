@@ -4,9 +4,9 @@ import { MODELS } from './trucks.js';
 import { CARS } from './cars/index.js';
 
 // Slot length per lane (m). A vehicle's centre sits half its length plus GAP/2 inside its slot, so two neighbours
-// are at least GAP (12 m) apart bumper to bumper, whatever their length (a 16 m semi needs a slot of 28 m).
+// are at least GAP (12 m) apart bumper to bumper, whatever their length (a 28 m semi needs a slot of 40 m, the smallest slot has 1 m more).
 // With the occupancy below the mean spacing is about 62 m per lane.
-const SLOT = [38, 40, 42, 44, 46];
+const SLOT = [41, 43, 45, 47, 49];
 const GAP = 12, RUN = 8, TRUCK = 0.2;
 
 export function createTraffic(seed) {
@@ -21,8 +21,8 @@ export function createTraffic(seed) {
         const lo = s - back, hi = s + ahead;
         const k0 = Math.floor((lo - off) / sl) - 1, k1 = Math.floor((hi - off) / sl) + 1;
         for (let k = k0; k <= k1; k++) {
-          // occupancy 45-90%, changes every RUN slots: dense and light stretches
-          const occ = 0.45 + 0.45 * rand(seed, L, Math.floor(k / RUN), 7);
+          // occupancy 50-95%, changes every RUN slots: dense and light stretches
+          const occ = 0.5 + 0.45 * rand(seed, L, Math.floor(k / RUN), 7);
           if (rand(seed, L, k, 1) >= occ) continue;
           // 20% trucks, half of them semis; the rest of the cars evenly
           const car = rand(seed, L, k, 6) < TRUCK ? CARS.length + (hash(seed, L, k, 8) & 1) : hash(seed, L, k, 2) % CARS.length;

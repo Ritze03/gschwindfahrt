@@ -20,10 +20,10 @@ const STACK_V = 15 / 3.6, STACK_MAX = 5, STACK_TIME = 5;  // close-call boost: m
 const NEAR_SPEED = 0.95, WEAVE = 1.5;  // a close call counts at this share of top speed, after this much sideways travel since the last counted one
 const STACK_PULL = 25, STACK_EASE = 1.5, STACK_FALL = 15;  // m/s^2 to reach the raised top, easing zone m/s, fall back after the end m/s^2
 
-// Semi trailer, u = metres from the truck's centre towards its front (src/trucks.js:UNDER): only the cab is solid,
-// the rear wheel sets (one range posts, at both sides postX) are soft. REAR is the trailer's rear end.
+// Semi trailer, u = metres from the truck's centre towards its front (src/trucks.js:UNDER): only the cab is solid.
+// REAR is the trailer's rear end; being under it starts UNDER_IN metres in (a clipped rear corner earns nothing).
 const CAB_MID = (UNDER.cab[0] + UNDER.cab[1]) / 2, CAB_LEN = UNDER.cab[1] - UNDER.cab[0];
-const REAR = -UNDER.cab[1], WHEEL_X = (UNDER.postX[0] + UNDER.postX[1]) / 2, WHEEL_W = (UNDER.postX[1] - UNDER.postX[0]) / 2;
+const REAR = -UNDER.cab[1], UNDER_IN = 4;
 const DRAFT_NEAR = 4, DRAFT_FULL = 20, DRAFT_FAR = 45, DRAFT_SIDE = 1.6, DRAFT_MIN_V = 20, DRAFT_UP = 2, DRAFT_DOWN = 1;  // slipstream window m, rise and fall per s
 const DRAFT_TOP = 0.1, DRAFT_PULL = 0.3, DRAFT_DRAG = 0.5;  // full draft: top speed, acceleration, less coasting drag
 
@@ -74,20 +74,6 @@ function bump(st, c, side, rel, reach, dx, reachX, dt, lim, power) {
   if (rel >= 0) { st.s -= m; st.dist -= m; st.v = Math.min(st.v, c.v * BUMP_FOLLOW); }
   else { st.s += m; st.dist += m; st.v = Math.max(st.v, c.v); }
   return true;
-}
-
-// Soft rear wheel sets of a semi: touching one only pushes the car out sideways.
-function wheels(st, c, dt, lim, pl, pw) {
-  const u = (st.s - c.s - c.v * dt) * c.dir;
-  if (u + pl <= UNDER.posts[0] || u - pl >= UNDER.posts[1]) return;
-  for (let sg = -1; sg <= 1; sg += 2) {
-    const wx = c.x + sg * WHEEL_X, o = pw + WHEEL_W - Math.abs(st.x - wx);
-    if (o <= 0) continue;
-    const away = st.x >= wx ? 1 : -1, vin = -st.vx * away;
-    if (st.bumpT <= 0) { st.bumpT = BUMP_REPEAT; emit('bump', c.id, -away, 0.2); }
-    st.x = clamp(st.x + away * Math.min(o, (BUMP_PUSH + Math.max(0, vin)) * dt), -lim, lim);
-    if (vin > 0) st.vx += away * vin * 1.2;
-  }
 }
 
 // A close call: counts as a boost stage at full speed after enough weaving, always emits 'near'.
@@ -214,7 +200,7 @@ export function step(st, input, dt, { road, traffic, t, peers }) {
   // Traffic
   if (traffic) {
     hits.length = 0;
-    const list = traffic.near(st.s, t, 18, 22, hits);  // wide enough for a 16 m semi picked by its centre
+    const list = traffic.near(st.s, t, 20, 20, hits);  // wide enough for a 28 m semi picked by its centre
     const pl = st.car.length / 2 * HIT_SCALE, pw = k.width / 2 * HIT_SCALE;
     let underOk = false, touched = 0, big = false, lo = -Infinity, hi = Infinity, sc = null, scSide = 1;
     for (let i = 0; i < list.length; i++) {
@@ -229,13 +215,12 @@ export function step(st, input, dt, { road, traffic, t, peers }) {
         else if (st.under === c.id) {
           if (dx >= pw + c.w / 2) { st.under = null; nearCall(st, c, dx, t, top0); }
           else if (u <= REAR) st.under = null;
-        } else if (dx < c.w / 2 && u > REAR && u < UNDER.cab[0]) { st.under = c.id; underOk = true; }
+        } else if (dx < c.w / 2 && u > REAR + UNDER_IN && u < UNDER.cab[0]) { st.under = c.id; underOk = true; }
       }
       let s0 = s0c, s1 = s1c, hl = c.l, hs = c.large ? 1 : HIT_SCALE;
-      if (c.under) {            // only the cab is solid; the wheel sets are soft
+      if (c.under) {            // only the cab is solid
         const o = c.dir * CAB_MID;
         s0 += o; s1 += o; hl = CAB_LEN; hs = 1;
-        if (st.safe <= 0) wheels(st, c, dt, lim, pl, pw);
       }
       const reach = pl + hl / 2 * hs, wsum = pw + c.w / 2 * hs;
       if (st.safe <= 0 && dx < wsum && Math.min(s0, s1) < reach && Math.max(s0, s1) > -reach) {

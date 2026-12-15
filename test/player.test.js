@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CARS } from '../src/cars/index.js';
 import { createPlayer, spawn, step } from '../src/player.js';
 import { HALF_ROAD, LANE_X, STEP } from '../src/config.js';
+import { semi as semiModel } from '../src/trucks.js';
 
 const road = (curve = 0, grip = 1) => ({ at: () => ({ curve }), grip: () => grip });
 const none = { near: () => [] };
@@ -563,8 +564,8 @@ test('truck and medium car: the Micro gets through without a stop, within 5 cm o
   }
 });
 
-// a semi: centre (s, x), 16 m long; under = true
-const semi = (o) => vehicle({ id: 'S', w: 2.72, l: 16, large: true, under: true, x: 0, ...o });
+// a semi: centre (s, x), as long as the model; under = true
+const semi = (o) => vehicle({ id: 'S', w: 2.72, l: semiModel.length, large: true, under: true, x: 0, ...o });
 function drive(st, input, secs, sm, hold) {
   const evs = [], n = Math.round(secs / STEP);
   for (let i = 0; i < n && st.alive; i++) {
@@ -585,25 +586,6 @@ test('semi: driving in from behind between the rear wheels is free, the cab cras
   assert.equal(evs.filter((e) => e.type === 'bump').length, 0);
 });
 
-test('semi: a wheel set only pushes you aside, never crashes or squeezes', () => {
-  for (const [x0, away] of [[1.2, 'in'], [1.5, 'out'], [-1.2, 'in'], [-1.5, 'out']]) {
-    const st = make('coupe', { v: 40, x: x0 });
-    const sm = semi({ s: 40, v: 25 });
-    const evs = drive(st, idle, 0.25, sm);   // nose reaches the rear wheels, tail still behind them
-    let t = 0.25, ev2 = [];
-    while (st.alive && st.s - (sm.s + sm.v * t) < -1.5 && t < 3) { ev2 = ev2.concat(drive(st, idle, 0.05, { ...sm, s: sm.s + sm.v * t }, 0)); t += 0.05; }
-    assert.ok(st.alive && ![...evs, ...ev2].some((e) => e.type === 'crash'), `${x0}`);
-    if (away === 'in') assert.ok(Math.abs(st.x) < 0.3, `${x0} ${st.x}`); else assert.ok(Math.abs(st.x) > 2.1, `${x0} ${st.x}`);
-  }
-});
-
-test('semi: steering into a rear wheel set from between the wheels does not get through it', () => {
-  for (const dir of [-1, 1]) {
-    const { st } = semiRun({ hold: 40, tv: 25, s0: 8, steer: () => dir, secs: 0.28 });   // still beside the wheels (they end at u = -3.3)
-    assert.ok(st.alive && Math.abs(st.x) < 0.5, `${dir} ${st.x}`);
-  }
-});
-
 test('semi: driving in from the side, staying under and leaving sideways work at any speed', () => {
   // equal speed, alongside the middle of the trailer: enter from the side, stay 2 s, leave on the other side
   const st = make('coupe', { v: 25, x: -4.5 });
@@ -620,7 +602,7 @@ test('semi: driving in from the side, staying under and leaving sideways work at
 });
 
 // The close call of a semi comes when you leave the space under the trailer sideways (once per truck).
-// Relative speed is limited by the wheel sets (walls for sideways moves) and the cab 3.5 m on: see driving.md.
+// Relative speed is limited by the 23.5 m between the rear end and the cab: see driving.md.
 const nears = (evs) => evs.filter((e) => e.type === 'near');
 // steer(u, t) -> input, u = player centre metres ahead of the truck's centre (along its own direction); the player keeps `hold` m/s
 function semiRun(o) {
@@ -633,14 +615,35 @@ function semiRun(o) {
 
 test('semi: in from behind at full speed, out left or right before the cab = one close call with a stage', () => {
   for (const dir of [-1, 1]) {
-    // player at 90 m/s (95% of top needs 85.5), truck at 80: past the wheels only 5 m remain before the cab
-    const { st, evs } = semiRun({ hold: 90, tv: 80, s0: 14, steer: (u) => (u >= -3.5 && u < 4 ? dir : 0) });
+    // player at 90 m/s (95% of top needs 85.5), truck at 30: full steering from 1 m past the rear end, 0.3 s to get out
+    const { st, evs } = semiRun({ hold: 90, tv: 30, s0: 50, steer: (u) => (u >= -semiModel.length / 2 + 1 && u < 9 ? dir : 0) });
     const n = nears(evs);
     assert.equal(n.length, 1, `${dir} ${evs.map((e) => e.type)}`);
     assert.equal(n[0].count, true); assert.equal(n[0].id, 'S');
     assert.ok(st.alive && st.stacks === 1 && st.under === null, JSON.stringify([st.alive, st.stacks, st.under, st.s, st.x]));
     assert.ok(!evs.some((e) => e.type === 'crash'));
   }
+});
+
+test('semi: the Coupe at top speed has 0.15 s or more for the start of full steering; too late ends at the cab', () => {
+  const H = semiModel.length / 2, vrel = 90 - 24;
+  for (const x0 of [0, 0.5, -0.5]) {
+    const go = (u0) => semiRun({ hold: 90, tv: 24, s0: 60, x0, steer: (u) => (u >= u0 && u < H ? 1 : 0) });
+    for (let u0 = -24 + 8 * x0; u0 <= -14 + 8 * x0; u0 += 0.5) {   // 10 m of start points (the window moves 8 m per m of offset): 0.15 s
+      const { st, evs } = go(u0);
+      assert.ok(st.alive && nears(evs).length === 1 && nears(evs)[0].count, `${x0} ${u0} ${evs.map((e) => e.type)}`);
+    }
+    const { st, evs } = go(-H + 5 + 8 * x0);
+    assert.ok(!st.alive || !nears(evs).some((e) => e.count), `${x0} late`);
+  }
+  assert.ok(10 / vrel >= 0.15);
+});
+
+test('semi: clipping the rear corner (leaving within 4 m of the rear end) earns nothing', () => {
+  const H = semiModel.length / 2;
+  const { st, evs } = semiRun({ hold: 80, tv: 24, s0: 30, x0: 1.2, steer: (u) => (u >= -H - 3 ? 1 : 0), secs: 0.5 });   // ends before the centre
+  assert.ok(st.alive && st.x > 2.3 && st.under === null, `${st.x} ${st.under}`);
+  assert.equal(nears(evs).length, 0);
 });
 
 test('semi: in from one side and out at the other gives one close call; the first call at low speed does not count', () => {
@@ -661,7 +664,7 @@ test('semi: in from one side and out at the other gives one close call; the firs
 test('semi: staying under, then dropping back out of the rear end, gives nothing', () => {
   const st = make('coupe', { v: 20 });
   const sm = semi({ s: 3, v: 25 });   // centre 3 m ahead of the player: under it, truck faster
-  const evs = drive(st, (s2, t) => ({ steer: s2.s - (sm.s + 25 * t) < -9 ? 1 : 0, gas: 0, brake: 0 }), 3, sm, 20);
+  const evs = drive(st, (s2, t) => ({ steer: s2.s - (sm.s + 25 * t) < -13.5 ? 1 : 0, gas: 0, brake: 0 }), 3, sm, 20);
   assert.ok(st.alive && st.x > 2.3, st.x);
   assert.equal(nears(evs).length, 0);
   assert.equal(st.under, null);

@@ -33,12 +33,12 @@ Integer-only, identical in every browser (Math.imul, shifts, xor; no Math.sin/po
 
 ## src/trucks.js
 
-`TRUCKS = [semi, boxtruck]` (traffic only, never selectable or networked): car-shaped definitions `{id, name, length, height, stats:{width:2.72}, parts(kit)}`; semi length 16 with `under: UNDER`, box truck length 8.5. `MODELS = [...CARS, ...TRUCKS]`: a traffic object's `car` indexes MODELS (0-9 are the cars, 10 semi, 11 box truck); peers and the car picker stay on CARS.
-- `UNDER = {cab:[3.5,8], posts:[-7.2,-5.2], postX:[1.06,1.36]}` (`player.js` imports it, no copy): the solid parts of the semi, `u` metres from its centre towards its own front. The cab is solid over the full width. `posts` is ONE range, `u` -7.2 to -5.2: along it the rear wheel sets stand at both sides (|x| between postX). Everything else is open underneath (deck at 2.3 m or higher): cars enter from behind between the wheels or from the side and leave sideways before the cab. The trailer's rear end is `u` = -8.
+`TRUCKS = [semi, boxtruck]` (traffic only, never selectable or networked): car-shaped definitions `{id, name, length, height, stats:{width:2.72}, parts(kit)}`; semi length 28 with `under: UNDER`, box truck length 8.5. `MODELS = [...CARS, ...TRUCKS]`: a traffic object's `car` indexes MODELS (0-9 are the cars, 10 semi, 11 box truck); peers and the car picker stay on CARS.
+- `UNDER = {cab:[9.5,14]}` (`player.js` imports it, no copy): the only solid part of the semi, `u` metres from its centre towards its own front; the 4.5 m cab at the front over the full width. Everything behind it is open underneath (deck at 2.3 m or higher); the rear wheels are drawn but not solid. The trailer's rear end is `u` = -14.
 
 ## src/traffic.js
 
-`createTraffic(seed)` -> traffic. Closed form, no state: in lane L a car keeps speed LANE_V[L]; with u = s - LANE_V[L]*t the lane is cut into fixed slots, and hash(seed,L,slot) decides whether the slot has a vehicle, where, which model and colour. The position inside the slot comes from the vehicle's own length (bumper gap at least 12 m, a 16 m semi fits); about 62 m mean spacing per lane, 20% trucks (half semis), the rest cars evenly. Only + - * / and Math.floor.
+`createTraffic(seed)` -> traffic. Closed form, no state: in lane L a car keeps speed LANE_V[L]; with u = s - LANE_V[L]*t the lane is cut into fixed slots, and hash(seed,L,slot) decides whether the slot has a vehicle, where, which model and colour. The position inside the slot comes from the vehicle's own length (bumper gap at least 12 m, a 28 m semi fits (slots 41 to 49 m)); about 62 m mean spacing per lane, 20% trucks (half semis), the rest cars evenly. Only + - * / and Math.floor.
 - `traffic.near(s, t, back, ahead, out=[])` -> array of `{id:'lane:slot', lane, s, x, v, dir:1|-1, car:index into MODELS, color:index into COLORS, w, l, large, under}`; `large` = width over 2.4 (both trucks), `under` = semi only (cars may drive below it, see UNDER). w and l come from MODELS; every field is set on reused pool objects too
 
 ## src/player.js

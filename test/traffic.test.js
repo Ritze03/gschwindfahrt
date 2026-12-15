@@ -117,11 +117,11 @@ const bounds = (g) => {
 };
 test('truck models: MODELS order, sizes, triangle budget', () => {
   assert.deepEqual(MODELS.slice(0, 10), CARS); assert.deepEqual(MODELS.slice(10), TRUCKS);
-  assert.deepEqual(TRUCKS.map((m) => m.length), [16, 8.5]);
+  assert.deepEqual(TRUCKS.map((m) => m.length), [28, 8.5]);
   for (const m of TRUCKS) {
     const { paint, details } = m.parts(kit);
     const tris = (paint.attributes.position.count + details.attributes.position.count) / 3;
-    assert.ok(tris <= 900, `${m.id} ${tris} triangles`);
+    assert.ok(tris <= 1000, `${m.id} ${tris} triangles`);
     assert.equal(m.stats.width, 2.72);
     const bp = bounds(paint), bd = bounds(details);
     const lo = (a) => Math.min(bp[a][0], bd[a][0]), hi = (a) => Math.max(bp[a][1], bd[a][1]);
@@ -130,17 +130,17 @@ test('truck models: MODELS order, sizes, triangle budget', () => {
     assert.ok(lo('y') >= -1e-6 && Math.abs(hi('y') - m.height) < 0.3, `${m.id} y ${lo('y')}..${hi('y')}`);
   }
 });
-test('semi is open underneath: nothing below 2.3 m except the cab and the rear wheel sets', () => {
+test('semi is open underneath: nothing below 2.3 m except the cab and the rear wheels (visible, not solid)', () => {
   const { paint, details } = TRUCKS[0].parts(kit);
-  assert.deepEqual(UNDER, { cab: [3.5, 8], posts: [-7.2, -5.2], postX: [1.06, 1.36] });
+  assert.deepEqual(UNDER, { cab: [9.5, 14] });
   for (const g of [paint, details]) {
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       if (p.getY(i) >= 2.3 - 1e-6) continue;
       const u = -p.getZ(i), x = Math.abs(p.getX(i)), e = 1e-6;
-      const cab = u >= UNDER.cab[0] - e && u <= UNDER.cab[1] + e;
-      const post = u >= UNDER.posts[0] - e && u <= UNDER.posts[1] + e && x >= UNDER.postX[0] - e && x <= UNDER.postX[1] + e;
-      assert.ok(cab || post, `vertex low at u ${u} x ${x} y ${p.getY(i)}`);
+      const cab = u >= UNDER.cab[0] - 0.1 && u <= UNDER.cab[1] + e;
+      const wheel = u <= -14 + 3.5 && x >= 1.06 - e;   // rear wheel sets at both sides
+      assert.ok(cab || wheel, `vertex low at u ${u} x ${x} y ${p.getY(i)}`);
     }
   }
 });

@@ -1,9 +1,11 @@
 import { CARS } from './cars/index.js';
 
-// Solid parts of the semi, u = metres from its centre towards its own front (the nose is -z, so u = -z).
-// The cab is solid over the full width, the posts are the rear wheel sets at both sides; everything else is open
-// underneath, so a car can drive in from behind between the wheels or from the side, and leave sideways before the cab.
-export const UNDER = { cab: [3.5, 8], posts: [-7.2, -5.2], postX: [1.06, 1.36] };
+// The semi is long so that a fast car has room to drive in from behind, cross under the trailer and leave sideways
+// before the cab (see superdoc/features/driving.md). u = metres from its centre towards its own front (the nose is -z,
+// so u = -z). Only the cab is solid, everything behind it is open underneath over the full width; the rear wheels are
+// visible but not solid (at 55 m/s relative they are a few hundredths of a second, and as walls they would block the way out).
+const LENGTH = 28;
+export const UNDER = { cab: [LENGTH / 2 - 4.5, LENGTH / 2] };
 
 const LAMP = 0xfff2c0, MARK = 0xfff0b8, TAIL = 0xd0211e, DARK = 0x1c2026, STEEL = 0x8a919b, TYRE = 0x1c1c1f;
 const ORANGE = 0xff7a00, WHITE = 0xf4f4f0, CAB = 0xdfe3e8;
@@ -15,67 +17,73 @@ function wheel8(kit, r, w, x, z) {
   return kit.prism(p, w, { x, y: r, z, color: TYRE });
 }
 
+function container(kit, z0, z1, out) {
+  const { box } = kit, zc = (z0 + z1) / 2, len = z1 - z0;
+  out.paint.push(box(2.5, 2.3, len, { y: 3.65, z: zc }));
+  // corner posts and ribs along both sides
+  const n = Math.max(2, Math.round(len / 4));
+  for (let i = 0; i <= n; i++) for (const s of [-1, 1]) out.det.push(box(0.06, 2.1, 0.1, { x: s * 1.26, y: 3.65, z: z0 + 0.05 + (len - 0.1) * i / n, color: DARK }));
+}
+
 export const semi = {
   id: 'semi',
   name: 'Semi',
-  length: 16,
+  length: LENGTH,
   height: 4.8,
   under: UNDER,
   stats: { width: 2.72 },
-  // Origin at ground, middle of the truck, nose to -z. Cab z -8..-3.5, trailer deck underside at 2.3 m from z -3.3 to 8.
+  // Origin at ground, middle of the truck, nose to -z. Cab at the front (4.5 m), flatbed deck underside at 2.3 m behind it,
+  // crates, then two containers with a gap.
   parts(kit) {
     const { box, prism, merge } = kit;
-    const paint = [
-      // container on the rear of the deck, crates on the front
-      box(2.5, 2.3, 7.0, { y: 3.65, z: 4.0 }),
-      box(1.1, 1.0, 1.0, { x: -0.55, y: 3.0, z: -2.6 }),
-      box(1.1, 1.0, 1.0, { x: 0.6, y: 3.0, z: -2.5, ry: 0.1 }),
-      box(1.1, 1.0, 1.0, { x: -0.55, y: 3.0, z: -1.2 }),
-      box(1.1, 1.0, 1.0, { x: 0.55, y: 3.0, z: -1.3, ry: -0.1 }),
-    ];
+    const H = LENGTH / 2, D = 8 - H, DECK = LENGTH - 4.7;   // cab drawn for a nose at z = -8, shifted to the real nose
+    const rear = H - 0.5, front = -H + 7.6, cut = rear - 10.2;
+    const out = { paint: [
+      box(1.1, 1.0, 1.0, { x: -0.55, y: 3.0, z: -2.6 + D }),
+      box(1.1, 1.0, 1.0, { x: 0.6, y: 3.0, z: -2.5 + D, ry: 0.1 }),
+      box(1.1, 1.0, 1.0, { x: -0.55, y: 3.0, z: -1.2 + D }),
+      box(1.1, 1.0, 1.0, { x: 0.55, y: 3.0, z: -1.3 + D, ry: -0.1 }),
+    ], det: [] };
+    container(kit, front, cut, out);
+    container(kit, cut + 1.2, rear, out);
     const det = [
       // cab: solid from 0.6 m up, flat nose, raked windscreen
-      prism([[-7.75, 0.6], [-7.75, 2.6], [-7.45, 3.4], [-3.6, 3.6], [-3.5, 3.4], [-3.5, 0.6]], 2.5, { color: CAB }),
-      box(2.3, 0.7, 0.06, { y: 2.9, z: -7.55, rx: -0.3, color: DARK }),
-      box(2.4, 0.5, 0.08, { y: 1.5, z: -7.79, color: STEEL }),
-      box(2.6, 0.3, 0.2, { y: 0.7, z: -7.9, color: STEEL }),
-      box(0.4, 0.2, 0.08, { x: -0.9, y: 2.0, z: -7.81, color: LAMP }),
-      box(0.4, 0.2, 0.08, { x: 0.9, y: 2.0, z: -7.81, color: LAMP }),
-      box(2.4, 1.0, 1.3, { y: 4.1, z: -4.3, color: CAB }),
-      box(0.12, 0.3, 0.2, { x: -1.38, y: 2.9, z: -7.4, color: DARK }),
-      box(0.12, 0.3, 0.2, { x: 1.38, y: 2.9, z: -7.4, color: DARK }),
-      box(0.14, 1.0, 0.14, { x: -1.2, y: 3.9, z: -3.8, color: STEEL }),
-      box(0.14, 1.0, 0.14, { x: 1.2, y: 3.9, z: -3.8, color: STEEL }),
+      prism([[-7.75 + D, 0.6], [-7.75 + D, 2.6], [-7.45 + D, 3.4], [-3.6 + D, 3.6], [-3.5 + D, 3.4], [-3.5 + D, 0.6]], 2.5, { color: CAB }),
+      box(2.3, 0.7, 0.06, { y: 2.9, z: -7.55 + D, rx: -0.3, color: DARK }),
+      box(2.4, 0.5, 0.08, { y: 1.5, z: -7.79 + D, color: STEEL }),
+      box(2.6, 0.3, 0.2, { y: 0.7, z: -7.9 + D, color: STEEL }),
+      box(0.4, 0.2, 0.08, { x: -0.9, y: 2.0, z: -7.81 + D, color: LAMP }),
+      box(0.4, 0.2, 0.08, { x: 0.9, y: 2.0, z: -7.81 + D, color: LAMP }),
+      box(2.4, 1.0, 1.3, { y: 4.1, z: -4.3 + D, color: CAB }),
+      box(0.14, 1.0, 0.14, { x: -1.2, y: 3.9, z: -3.8 + D, color: STEEL }),
+      box(0.14, 1.0, 0.14, { x: 1.2, y: 3.9, z: -3.8 + D, color: STEEL }),
+      // rear face of the cab: dark panel (4 cm proud of the face), warning stripe and lamps, so it reads from far away under the trailer
+      box(2.4, 1.6, 0.04, { y: 1.45, z: -3.5 + D + 0.02, color: DARK }),
+      ...[0, 1, 2, 3, 4, 5].map((i) => box(0.4, 0.16, 0.04, { x: -1.0 + i * 0.4, y: 1.0, z: -3.5 + D + 0.06, color: i & 1 ? WHITE : ORANGE })),
+      ...[-0.9, 0.9].map((x) => box(0.3, 0.2, 0.04, { x, y: 1.8, z: -3.5 + D + 0.06, color: TAIL })),
       // cab wheels
-      ...[-1.18, 1.18].flatMap((x) => [wheel8(kit, 0.55, 0.3, x, -6.7), wheel8(kit, 0.55, 0.3, x, -4.6)]),
-      // flatbed deck at 2.3 m; nothing below it between the cab and the rear wheels
-      box(2.6, 0.2, 11.3, { y: 2.4, z: 2.35, color: 0x30343a }),
-      // rear wheel sets: the only things under the trailer, at |x| 1.06..1.36, z 5.2..7.2
+      ...[-1.18, 1.18].flatMap((x) => [wheel8(kit, 0.55, 0.3, x, -6.7 + D), wheel8(kit, 0.55, 0.3, x, -4.6 + D)]),
+      // flatbed deck at 2.3 m, from the cab to the rear end; nothing below it
+      box(2.6, 0.2, DECK, { y: 2.4, z: 2.35, color: 0x30343a }),
+      // rear wheel sets at both sides, visible only (not solid, see UNDER)
       ...[-1.21, 1.21].flatMap((x) => [
-        wheel8(kit, 0.5, 0.3, x, 5.7), wheel8(kit, 0.5, 0.3, x, 6.7),
-        box(0.3, 1.4, 2.0, { x, y: 1.6, z: 6.2, color: DARK }),
+        wheel8(kit, 0.5, 0.3, x, H - 2.3), wheel8(kit, 0.5, 0.3, x, H - 1.3),
       ]),
-      // container: ribs, doors, locking bars, corner posts
-      ...[-0.6, 0.6].map((x) => box(0.12, 2.1, 0.05, { x, y: 3.65, z: 7.52, color: DARK })),
-      box(2.5, 0.08, 0.06, { y: 3.4, z: 7.53, color: STEEL }),
-      box(2.5, 0.08, 0.06, { y: 3.9, z: 7.53, color: STEEL }),
-      ...[1.5, 3.5, 5.5].flatMap((z) => [-1, 1].map((s) => box(0.06, 2.1, 0.1, { x: s * 1.26, y: 3.65, z, color: DARK }))),
-      // straps over the crates
-      box(2.45, 0.05, 0.1, { y: 3.52, z: -2.55, color: ORANGE }),
-      box(2.45, 0.05, 0.1, { y: 3.52, z: -1.25, color: ORANGE }),
-      // hi-vis edge across the rear and along both sides of the lower edge, warm marker lights
-      ...[0, 1, 2, 3, 4, 5].map((i) => box(0.43, 0.16, 0.05, { x: -1.08 + i * 0.432, y: 2.4, z: 8.02, color: i & 1 ? WHITE : ORANGE })),
-      box(0.05, 0.16, 11.3, { x: -1.32, y: 2.4, z: 2.35, color: WHITE }),
-      box(0.05, 0.16, 11.3, { x: 1.32, y: 2.4, z: 2.35, color: WHITE }),
-      ...[-1, 1].flatMap((s) => [-2, 1, 4, 7].map((z) => box(0.08, 0.1, 0.2, { x: s * 1.33, y: 2.55, z, color: MARK }))),
-      ...[-0.7, 0, 0.7].map((x) => box(0.16, 0.1, 0.06, { x, y: 2.55, z: 8.03, color: MARK })),
+      ...out.det,
+      // container doors on the rear one
+      ...[-0.6, 0.6].map((x) => box(0.12, 2.1, 0.05, { x, y: 3.65, z: rear + 0.02, color: DARK })),
+      // hi-vis edge across the rear and along both sides of the whole open length, warm marker lights every 5 m
+      ...[0, 1, 2, 3, 4, 5].map((i) => box(0.43, 0.16, 0.05, { x: -1.08 + i * 0.432, y: 2.4, z: H + 0.02, color: i & 1 ? WHITE : ORANGE })),
+      ...[-1.32, 1.32].map((x) => box(0.05, 0.16, DECK, { x, y: 2.4, z: 2.35, color: WHITE })),
+      ...[-1, 1].flatMap((s) => Array.from({ length: Math.floor(DECK / 5) }, (_, i) => box(0.08, 0.1, 0.2, { x: s * 1.33, y: 2.55, z: H - 0.5 - i * 5, color: MARK }))),
+      ...[-0.7, 0, 0.7].map((x) => box(0.16, 0.1, 0.06, { x, y: 2.55, z: H + 0.03, color: MARK })),
       // tail lights
-      box(0.3, 0.3, 0.06, { x: -1.0, y: 2.8, z: 8.03, color: TAIL }),
-      box(0.3, 0.3, 0.06, { x: 1.0, y: 2.8, z: 8.03, color: TAIL }),
-      box(0.14, 0.14, 0.05, { x: -1.15, y: 4.7, z: 7.53, color: TAIL }),
-      box(0.14, 0.14, 0.05, { x: 1.15, y: 4.7, z: 7.53, color: TAIL }),
+      box(0.3, 0.3, 0.06, { x: -1.0, y: 2.8, z: H + 0.03, color: TAIL }),
+      box(0.3, 0.3, 0.06, { x: 1.0, y: 2.8, z: H + 0.03, color: TAIL }),
+      box(0.14, 0.14, 0.05, { x: -1.15, y: 4.7, z: rear + 0.03, color: TAIL }),
+      box(0.14, 0.14, 0.05, { x: 1.15, y: 4.7, z: rear + 0.03, color: TAIL }),
     ];
-    return { paint: merge(paint), details: merge(det) };
+    return { paint: merge(out.paint), details: merge(det) };
   },
 };
 
