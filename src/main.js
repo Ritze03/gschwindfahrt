@@ -37,7 +37,7 @@ let best = 0, myColor = 0, myName = 'You';
 try { best = +localStorage.getItem(BEST_KEY) || 0; } catch (e) { /* no storage */ }
 let saved = best, crashAt = 0, crashS = 0, startedAt = 0, joinDone = false, farToast = false, unreachToast = false;
 const knocked = [], nearBuf = [], listBuf = [], rankPool = [], ranking = [], noPeers = [];
-const game = { auto: null, get player() { return player; }, get net() { return net; }, get traffic() { return traffic; }, get road() { return road; } };
+const game = { auto: null, get t() { return room ? net.time() : soloT; }, get room() { return room; }, get info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures }; }, get player() { return player; }, get net() { return net; }, get traffic() { return traffic; }, get road() { return road; } };
 window.__game = game;
 
 function build(seed) {

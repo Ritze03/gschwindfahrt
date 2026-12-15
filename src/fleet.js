@@ -136,7 +136,7 @@ export function createFleet(scene, road) {
       scene.remove(group);
       for (const e of cache.values()) freePeer(e);
       cache.clear();
-      for (const e of ent) { e.paint.dispose(); e.det.dispose(); }
+      for (const e of ent) { e.paint.geometry.dispose(); e.det.geometry.dispose(); e.paint.dispose(); e.det.dispose(); }
       paintMat.dispose(); detMat.dispose(); smokeGeo.dispose(); smokeMat.dispose();
     },
   };

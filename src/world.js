@@ -353,7 +353,7 @@ export function createWorld(scene, road) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(400, 16, 10), new THREE.ShaderMaterial({
     uniforms: skyU, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
     vertexShader: 'varying float vy; void main(){ vy = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-    fragmentShader: 'uniform vec3 top; uniform vec3 bot; varying float vy; void main(){ gl_FragColor = vec4(mix(bot, top, pow(clamp(vy,0.0,1.0),0.55)),1.0); #include <colorspace_fragment>\n }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 bot; varying float vy; void main(){ gl_FragColor = vec4(mix(bot, top, pow(clamp(vy,0.0,1.0),0.55)),1.0);\n#include <colorspace_fragment>\n }',
   }));
   dome.renderOrder = -3; dome.frustumCulled = false; sky.add(dome);
   const sunMat = new THREE.MeshBasicMaterial({ fog: false, depthTest: false, depthWrite: false });
@@ -429,6 +429,6 @@ export function createWorld(scene, road) {
   return {
     update,
     stats() { let tris = 0, calls = 0; for (const g of chunks.values()) for (const me of g.children) { calls++; tris += me.geometry.attributes.position.count / 3; } return { chunks: chunks.size, calls, tris }; },
-    dispose() { for (const g of chunks.values()) g.children.forEach((m) => m.geometry.dispose()); chunks.clear(); scene.remove(root); Object.values(M).forEach((x) => x.dispose()); },
+    dispose() { root.traverse((o) => { o.geometry?.dispose(); if (o.material && !Object.values(M).includes(o.material)) o.material.dispose(); }); chunks.clear(); scene.remove(root); Object.values(M).forEach((x) => x.dispose()); },
   };
 }
