@@ -15,6 +15,9 @@ const GRAZE_MIN = 0.02, GRAZE_MAX = 0.18, GRAZE_ONCOMING = 1.3;  // speed lost: 
 const BUMP_PUSH = 12, BUMP_REPEAT = 0.33, BUMP_FOLLOW = 0.97;  // push-out m/s, event gap s, speed behind a car
 const LOAD_TAU = 0.12, LOAD_SPEED = 0.35, LOAD_TAU_CUT = 0.35, LOAD_WIND_CUT = 0.6;  // braking helps steering
 
+const STACK_V = 30 / 3.6, STACK_MAX = 5, STACK_TIME = 5;  // close-call boost: m/s per stack, max stacks, seconds (one shared timer)
+const STACK_PULL = 25, STACK_EASE = 1.5, STACK_FALL = 15;  // m/s^2 to reach the raised top, easing zone m/s, fall back after the end m/s^2
+
 const EV = [];
 const POOL = Array.from({ length: 16 }, () => ({ type: '', id: undefined, side: 0, power: 0 }));
 let poolI = 0;
@@ -36,7 +39,7 @@ function hitCar(st, c, side, closing, t) {
     st.gone.set(c.id, t); st.charge = 0; st.boost = Math.min(1, st.boost + 0.5); st.safe = AFTER_HIT_SAFE;
     emit('flip', c.id, side, p);
   } else {
-    st.alive = false;
+    st.alive = false; st.stacks = 0; st.stackT = 0;
     emit('crash', c.id, side, p);
     return true;
   }
@@ -66,7 +69,7 @@ function bump(st, c, side, rel, reach, dx, reachX, dt, lim, power) {
 
 export function createPlayer(carDef) {
   const st = { s: 0, x: 0, v: 0, vx: 0, steer: 0, alive: true, safe: 0, dist: 0, ramLeft: 0,
-    charge: 1, boost: 0, gone: new Map(), car: carDef,
+    charge: 1, boost: 0, stacks: 0, stackT: 0, gone: new Map(), car: carDef,
     seen: new Map(), ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0 };
   st.ramLeft = carDef.stats.ram;
   return st;
@@ -74,7 +77,7 @@ export function createPlayer(carDef) {
 
 export function spawn(st, { s, x, v }) {
   Object.assign(st, { s, x, v, vx: 0, steer: 0, alive: true, safe: SAFE_TIME, dist: 0,
-    ramLeft: st.car.stats.ram, charge: 1, boost: 0, ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0 });
+    ramLeft: st.car.stats.ram, charge: 1, boost: 0, stacks: 0, stackT: 0, ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0 });
   st.gone.clear();
   st.seen.clear();
 }
@@ -102,13 +105,17 @@ export function step(st, input, dt, { road, traffic, t }) {
 
   // Speed
   st.boost = Math.max(0, st.boost - dt / 3);
-  const top = k.top * (1 + 0.08 * st.boost);
+  if (st.stackT > 0 && (st.stackT -= dt) <= 0) { st.stackT = 0; st.stacks = 0; }
+  const top0 = k.top * (1 + 0.08 * st.boost);
+  const top = top0 + STACK_V * st.stacks;
   const ratio = st.v / top;
   let a = k.accel * (1 + 0.3 * st.boost) * PULL * (1 - ratio ** TAPER);
   if (a < -8) a = -8;
+  if (st.stacks > 0 && gas > 0 && brake === 0 && st.v < top) a = Math.max(a, STACK_PULL * gas * Math.min(1, (top - st.v) / STACK_EASE));
+  else if (st.v > top) a = Math.min(a, -STACK_FALL * Math.min(1, (st.v - top) / STACK_EASE));
   a = a * gas - (1 - gas) * (COAST + DRAG * st.v * st.v) - BRAKE * brake;
   // bend speed loss
-  const lat = Math.abs(r.curve) * st.v * st.v;
+  const vc = Math.min(st.v, top0), lat = Math.abs(r.curve) * vc * vc;  // boost speed does not add bend loss
   if (k.grip <= 1 && lat > CORNER_FREE) a -= CORNER_LOSS * (lat - CORNER_FREE);
   st.v = Math.max(0, st.v + a * dt);
 
@@ -152,7 +159,7 @@ export function step(st, input, dt, { road, traffic, t }) {
       st.boost = Math.min(1, st.boost + 0.15 * dt);
       if (st.scrapeT <= 0) { st.scrapeT = 0.1; emit('scrape', undefined, side, clamp(st.v / 100, 0, 1)); }
     } else if (first && vin > RAIL_LIMIT * k.steer * lk && st.v > RAIL_CRASH_V) {
-      st.alive = false;
+      st.alive = false; st.stacks = 0; st.stackT = 0;
       emit('crash', undefined, side, clamp(st.v / 100, 0, 1));
       return EV;
     } else {
@@ -214,7 +221,7 @@ export function step(st, input, dt, { road, traffic, t }) {
         const gap = dx - (c.w + k.width) / 2;
         if (gap < NEAR_GAP) {
           st.seen.set(c.id, t);
-          st.boost = Math.min(1, st.boost + 0.25);
+          st.stacks = Math.min(STACK_MAX, st.stacks + 1); st.stackT = STACK_TIME;
           emit('near', c.id, c.x >= st.x ? 1 : -1, clamp(1 - Math.max(gap, 0) / NEAR_GAP, 0, 1));
         }
       }

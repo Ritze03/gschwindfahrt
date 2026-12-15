@@ -168,7 +168,7 @@ test('near miss once per car, boosts, boost raises top speed', () => {
   assert.equal(n.length, 1);
   assert.equal(n[0].side, 1);
   assert.ok(n[0].power > 0 && n[0].power <= 1);
-  assert.ok(st.boost > 0.1, st.boost);
+  assert.equal(st.stacks, 1); assert.equal(st.boost, 0);
   run(st, gasIn, 1, { road: road(), traffic: side }, 1);
   assert.equal(st.seen.size, 1);
   const far = make('coupe', { v: 40 });
@@ -200,10 +200,10 @@ test('dead car slides to a stop and keeps dist', () => {
 
 test('spawn resets everything', () => {
   const st = make('van', { v: 40 });
-  st.alive = false; st.ramLeft = 0; st.charge = 0; st.boost = 1; st.dist = 9; st.gone.set('z', 1);
+  st.stacks = 3; st.stackT = 2; st.alive = false; st.ramLeft = 0; st.charge = 0; st.boost = 1; st.dist = 9; st.gone.set('z', 1);
   spawn(st, { s: 500, x: 4.4, v: 30 });
-  assert.deepEqual([st.s, st.x, st.v, st.vx, st.alive, st.safe, st.dist, st.ramLeft, st.charge, st.boost, st.gone.size],
-    [500, 4.4, 30, 0, true, 2, 0, 3, 1, 0, 0]);
+  assert.deepEqual([st.s, st.x, st.v, st.vx, st.alive, st.safe, st.dist, st.ramLeft, st.charge, st.boost, st.stacks, st.stackT, st.gone.size],
+    [500, 4.4, 30, 0, true, 2, 0, 3, 1, 0, 0, 0, 0]);
 });
 
 test('events array is reused', () => {
@@ -407,4 +407,83 @@ test('squeeze between cars: 0.2 m too narrow survives above 60 m/s, 1 m too narr
     assert.equal(st.alive, ok, `${second} ${narrow}`);
     if (ok) assert.ok(minV > 60, `${second} minV ${minV}`);
   }
+});
+
+// Close-call stacks
+const KMH = 30 / 3.6;
+const pass = (id, x = 2.3, v = 0) => ({ near: (s, t) => [{ id, lane: 3, s: 30 + v * t, x, v, dir: 1, w: 1.8, l: 4.2 }] });
+test('one close call: +30 km/h within 0.5 s, ends after 5 s', () => {
+  const st = make('coupe', { v: 40 });
+  run(st, gasIn, 3, env);
+  const base = st.v;
+  st.stacks = 1; st.stackT = 5;
+  run(st, gasIn, 0.5, env);
+  assert.ok(st.v > base + KMH - 0.5, st.v - base);
+  run(st, gasIn, 4.4, env, 0.5);
+  assert.equal(st.stacks, 1);
+  run(st, gasIn, 0.2, env, 5);
+  assert.equal(st.stacks, 0); assert.equal(st.stackT, 0);
+});
+
+test('five stack, a sixth only resets the timer, a call after 3 s gives 5 not 7', () => {
+  const st = make('coupe', { v: 40 });
+  for (let i = 0; i < 6; i++) { st.s = 20; run(st, idle, 0.4, { road: road(), traffic: pass('c' + i) }, i); }
+  assert.equal(st.stacks, 5);
+  assert.equal(st.stackT <= 5 && st.stackT > 4, true, st.stackT);
+  run(st, gasIn, 3, env, 10);
+  assert.ok(st.stackT < 2.1 && st.stackT > 1.7, st.stackT);
+  st.s = 20; run(st, gasIn, 0.4, { road: road(), traffic: pass('late') }, 20);
+  assert.ok(st.stackT <= 5 && st.stackT > 4.5, st.stackT);
+  assert.equal(st.stacks, 5);
+});
+
+test('crash and spawn clear stacks', () => {
+  const st = make('coupe', { v: 40 });
+  st.stacks = 4; st.stackT = 3;
+  run(st, gasIn, 1.5, { road: road(), traffic: one({ s: 60, v: 0 }) });
+  assert.equal(st.alive, false); assert.equal(st.stacks, 0); assert.equal(st.stackT, 0);
+  st.stacks = 2; st.stackT = 2; spawn(st, { s: 0, x: 0, v: 20 });
+  assert.equal(st.stacks, 0); assert.equal(st.stackT, 0);
+});
+
+test('five stacks: top + 150 km/h reached within the 5 s, held, then falls smoothly', () => {
+  const st = make('coupe', { v: 0 });
+  run(st, gasIn, 25, env);
+  const top = st.v;
+  st.stacks = 5; st.stackT = 5;
+  let t = 0, reached = -1;
+  for (let i = 0; i < 4.9 / STEP; i++, t += STEP) {
+    step(st, gasIn, STEP, { ...env, t });
+    if (reached < 0 && st.v >= top + 5 * KMH - 0.3) reached = t;
+  }
+  assert.ok(reached > 0 && reached < 3, reached);
+  assert.ok(Math.abs(st.v - (top + 5 * KMH)) < 0.5, st.v - top);
+  let prev = st.v, worst = 0;
+  for (let i = 0; i < 4 / STEP; i++, t += STEP) {
+    step(st, gasIn, STEP, { ...env, t });
+    worst = Math.max(worst, prev - st.v); prev = st.v;
+  }
+  assert.equal(st.stacks, 0);
+  assert.ok(st.v < top + 3, st.v - top);
+  assert.ok(worst < 16 * STEP, worst);  // no jump: at most ~15 m/s^2
+});
+
+test('no extra speed while braking', () => {
+  const st = make('coupe', { v: 30 });
+  st.stacks = 3; st.stackT = 5;
+  run(st, { steer: 0, gas: 1, brake: 1 }, 1, env);
+  assert.ok(st.v < 30);
+});
+
+test('at 137 m/s: oncoming car still crashes, and a close pass is still one near event', () => {
+  const st = make('coupe', { v: 137 });
+  st.stacks = 5; st.stackT = 5;
+  const o = { near: (s, t) => [{ id: 'o', s: 60 - 30 * t, x: 0, v: -30, dir: -1, w: 1.8, l: 4.2 }] };
+  run(st, gasIn, 1, { road: road(), traffic: o });
+  assert.equal(st.alive, false);
+  const p = make('coupe', { v: 137 });
+  p.stacks = 5; p.stackT = 5;
+  const ev = run(p, gasIn, 0.6, { road: road(), traffic: { near: (s, t) => [{ id: 'q', s: 60 - 30 * t, x: 2.3, v: -30, dir: -1, w: 1.8, l: 4.2 }] } });
+  assert.equal(p.alive, true);
+  assert.equal(ev.filter((e) => e.type === 'near').length, 1);
 });
