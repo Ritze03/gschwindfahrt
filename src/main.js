@@ -72,7 +72,8 @@ const ui = createUI(document.getElementById('ui'), {
     running = true; ui.showHud(); audio.resume();
   },
   onMenu() { goMenu(); },
-  onMute() { audio.setMuted(!audio.muted); },
+  onMute() { audio.setMuted(!audio.muted); return audio.muted; },
+  volume: audio.volume ?? 0.8, muted: audio.muted, onVolume: (v) => audio.setVolume?.(v),
 });
 
 // Lane that is freest from when the 2 s of safety end until 1.5 s later, driving straight (traffic is a pure function of s and t)
@@ -222,8 +223,9 @@ function frame(nowMs) {
   if (running) {
     const speed01 = player.v / player.car.stats.top;
     cockpit.update({ steer: player.steer, speed: player.v, speed01, gas: inp.gas, shake: 0, dt });
-    fx.update({ speed01, boost: player.boost, alive: player.alive, safe: player.safe, biome: road.biome(s).id, steer: player.steer, gas: inp.gas, brake: inp.brake, dt });
-    audio.update({ speed01, gas: inp.gas, boost: player.boost, alive: player.alive, dt });
+    const stacks = player.stacks || 0, boost = Math.max(player.boost, stacks / 5), sp1 = Math.min(speed01, 1); // stacked boosts push v past top
+    fx.update({ speed01: sp1, boost, alive: player.alive, safe: player.safe, biome: road.biome(s).id, steer: player.steer, gas: inp.gas, brake: inp.brake, dt });
+    audio.update({ speed01: sp1, gas: inp.gas, boost, alive: player.alive, dt });
     // alive: show the running best; dead: crash already stored it, so dist >= best means a new best
     const shownBest = player.alive ? Math.max(best, player.dist) : best;
     let k = 0;
@@ -236,7 +238,7 @@ function frame(nowMs) {
     ranking.length = k; ranking.sort((a, b) => b.dist - a.dist);
     if (net && net.unreachable && !unreachToast) { unreachToast = true; ui.toast('Could not reach a player (their network blocks direct connections)'); }
     ui.update({ speedKmh: player.v * 3.6, dist: player.dist, best: shownBest, alive: player.alive, ramLeft: player.ramLeft,
-      charge: player.charge, boost: player.boost, safe: player.safe, status: net ? net.status : 'alone', room: roomCode, ranking });
+      charge: player.charge, boost: player.boost, stacks, stackT: player.stackT || 0, safe: player.safe, status: net ? net.status : 'alone', room: roomCode, ranking });
   } else {
     audio.update({ speed01: 0, gas: 0, boost: 0, alive: false, menu: true, dt });
     fx.update({ speed01: 0.3, boost: 0, alive: true, safe: 0, biome: road.biome(s).id, dt });

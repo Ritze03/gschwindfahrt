@@ -11,6 +11,8 @@ export default {
   // Origin at ground, middle of car, nose to -z.
   parts(kit) {
     const { box, prism, taper, wheel, merge } = kit;
+    const oct = (r) => [[r, 0], [r * 0.7, r * 0.7], [0, r], [-r * 0.7, r * 0.7], [-r, 0], [-r * 0.7, -r * 0.7], [0, -r], [r * 0.7, -r * 0.7]];
+    const lamp = (r, x, y, z, color) => prism(oct(r), 0.07, { ry: Math.PI / 2, x, y, z, color });
     const c = (w, h, l, x, y, z, color, o = {}) => box(w, h, l, { x, y, z, color, ...o });
     const paint = merge([
       prism([[-1.85, 0.25], [-1.85, 0.65], [-1.5, 0.78], [-0.5, 0.8], [0.3, 0.8], [1.3, 0.85], [1.85, 0.8], [1.85, 0.25]], 1.6),
@@ -24,8 +26,8 @@ export default {
       // nose: bumper, oval grille, round headlights with chrome rims
       c(1.5, 0.12, 0.12, 0, 0.32, -1.89, CHROME),
       c(0.7, 0.26, 0.1, 0, 0.5, -1.87, DARK),
-      c(0.26, 0.3, 0.22, -0.58, 1.0, -1.45, LIGHT), c(0.26, 0.3, 0.22, 0.58, 1.0, -1.45, LIGHT),
-      c(0.32, 0.36, 0.06, -0.58, 1.0, -1.31, CHROME), c(0.32, 0.36, 0.06, 0.58, 1.0, -1.31, CHROME),
+      lamp(0.14, -0.58, 0.9, -1.57, LIGHT), lamp(0.14, 0.58, 0.9, -1.57, LIGHT),
+      lamp(0.18, -0.58, 0.9, -1.52, CHROME), lamp(0.18, 0.58, 0.9, -1.52, CHROME),
       // low raked windscreen, chrome frame
       c(1.4, 0.36, 0.04, 0, 0.958, -0.41, GLASS, { rx: 0.5 }),
       c(1.5, 0.05, 0.06, 0, 1.12, -0.327, CHROME, { rx: 0.5 }),

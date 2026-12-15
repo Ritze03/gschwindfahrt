@@ -15,7 +15,7 @@ const BIOME = {
   mountain: { ground: C(0x58a845), skyTop: C(0x3f86df), skyBot: C(0xbfe2ff), fog: C(0xbfe0f5), hemiS: C(0xe4f3ff), hemiG: C(0x4d7a3a), dir: C(0xfff0d0), hemiI: 2.0, dirI: 1.9, fogN: 120, fogF: 820, road: C(0x40434b), cloud: C(0xffffff), sun: C(0xfff6c8), sunR: 26, star: 0 },
   desert: { ground: C(0xe08a3c), skyTop: C(0x4a8fe0), skyBot: C(0xffdcaa), fog: C(0xf4c996), hemiS: C(0xfff0d8), hemiG: C(0xb0642c), dir: C(0xffd9a0), hemiI: 2.0, dirI: 2.0, fogN: 90, fogF: 760, road: C(0x4d4642), cloud: C(0xfff0e0), sun: C(0xfffae0), sunR: 32, star: 0 },
   snow: { ground: C(0xf2f6fb), skyTop: C(0x9fbbdc), skyBot: C(0xdce8f4), fog: C(0xd2dfec), hemiS: C(0xe0ecff), hemiG: C(0xb8c8dc), dir: C(0xd6e4ff), hemiI: 2.3, dirI: 1.4, fogN: 50, fogF: 620, road: C(0x59606c), cloud: C(0xf4f8ff), sun: C(0xffffff), sunR: 20, star: 0 },
-  city: { ground: C(0x222840), skyTop: C(0x040818), skyBot: C(0x1b2a58), fog: C(0x141c3c), hemiS: C(0x8aa0e8), hemiG: C(0x3a4274), dir: C(0x8fa6ff), hemiI: 2.7, dirI: 1.2, fogN: 100, fogF: 720, road: C(0x2b2f3d), cloud: C(0x2a3566), sun: C(0xdfe8ff), sunR: 16, star: 1 },
+  city: { ground: C(0x222840), skyTop: C(0x040818), skyBot: C(0x1b2a58), fog: C(0x141c3c), hemiS: C(0x8aa0e8), hemiG: C(0x3a4274), dir: C(0x8fa6ff), hemiI: 3.3, dirI: 1.2, fogN: 100, fogF: 720, road: C(0x2b2f3d), cloud: C(0x2a3566), sun: C(0xdfe8ff), sunR: 16, star: 1 },
 };
 const GC = IDS.map((i) => rgb(BIOME[i].ground)), FC = IDS.map((i) => rgb(BIOME[i].fog)), RC = IDS.map((i) => rgb(BIOME[i].road));
 const ROCK = rgb(0x8a8f98), WHITE = rgb(0xf4f8ff), TRUNK = rgb(0x6b4a2e);
@@ -231,19 +231,14 @@ export function createWorld(scene, road) {
       cone(Lp, X, Y, Z, rad, hh, 7, rgb(0x7d838e), 0.9 + 0.2 * q, q * 2, jit);
       cone(Lp, X, Y + hh * 0.62, Z, rad * 0.38 * 1.06, hh * 0.38, 7, WHITE, 1, q * 2, jit);
     };
-    const windows = (bx, by, bz, hx, hy, hz, h, sg, f) => { // lit window strips (runs of lit windows merged) on the road-facing and the viewer-facing wall
+    const windows = (bx, by, bz, hx, hy, hz, h, sg, f) => { // separate lit windows on the road-facing and the viewer-facing wall
       const co = Math.cos(h), si = Math.sin(h), R = [co, -si], F = [-si, -co];
       const strip = (cx, cz, ux, uz, nx, nz, u0, u1, y, col) => { // from u0 to u1 along (ux,uz), normal (nx,nz) points out
-        const a = [cx + ux * u0 + nx * 0.06, y - 0.9, cz + uz * u0 + nz * 0.06], b = [cx + ux * u1 + nx * 0.06, y - 0.9, cz + uz * u1 + nz * 0.06];
-        quad(Lw, a, b, [b[0], y + 0.9, b[2]], [a[0], y + 0.9, a[2]], col, 1, [cx - nx, y, cz - nz]);
+        const a = [cx + ux * u0 + nx * 0.06, y - 0.6, cz + uz * u0 + nz * 0.06], b = [cx + ux * u1 + nx * 0.06, y - 0.6, cz + uz * u1 + nz * 0.06];
+        quad(Lw, a, b, [b[0], y + 0.6, b[2]], [a[0], y + 0.6, a[2]], col, 0.6, [cx - nx, y, cz - nz]);
       };
       const wall = (cx, cz, ux, uz, nx, nz, half, y) => {
-        let u0 = null, last = 0, col = null;
-        for (let u = -half + 1.6; u <= half - 1.6; u += 2.6) {
-          if (f() < 0.55) { if (u0 === null) { u0 = u; col = WIN[Math.floor(f() * 4)]; } last = u; }
-          else if (u0 !== null) { strip(cx, cz, ux, uz, nx, nz, u0 - 0.65, last + 0.65, y, col); u0 = null; }
-        }
-        if (u0 !== null) strip(cx, cz, ux, uz, nx, nz, u0 - 0.65, last + 0.65, y, col);
+        for (let u = -half + 1.6; u <= half - 1.6; u += 2.6) if (f() < 0.4) strip(cx, cz, ux, uz, nx, nz, u - 0.65, u + 0.65, y, WIN[Math.floor(f() * 4)]);
       };
       for (let y = 2.5; y < hy * 2 - 1.5; y += 3.4) {
         wall(bx - sg * R[0] * hx, bz - sg * R[1] * hx, F[0], F[1], -sg * R[0], -sg * R[1], hz, by - hy + y);
@@ -369,9 +364,9 @@ export function createWorld(scene, road) {
     const a = i * 0.7 + rand(SEED, i, 3) * 0.5, d = 220 + rand(SEED, i, 4) * 120, cl = new THREE.Group();
     for (let j = 0; j < 3; j++) {
       const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 0), cloudMat);
-      m.scale.set(26 + rand(SEED, i, 10 + j) * 18, 8 + rand(SEED, i, 20 + j) * 5, 14); m.position.set((j - 1) * 24, rand(SEED, i, 30 + j) * 4, 0); m.renderOrder = -1; cl.add(m);
+      m.scale.set(26 + rand(SEED, i, 10 + j) * 18, 6 + rand(SEED, i, 20 + j) * 4, 14); m.position.set((j - 1) * 24, rand(SEED, i, 30 + j) * 4, 0); m.renderOrder = -1; cl.add(m);
     }
-    cl.position.set(Math.cos(a) * d, 70 + rand(SEED, i, 5) * 50, Math.sin(a) * d); cl.rotation.y = -a; clouds.add(cl);
+    cl.position.set(Math.cos(a) * d, 70 + rand(SEED, i, 5) * 50, Math.sin(a) * d); cl.rotation.y = Math.PI / 2 - a; clouds.add(cl);
   }
   const hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 2); const dirL = new THREE.DirectionalLight(0xffffff, 1.8); dirL.position.set(30, 60, 25);
   root.add(hemi, dirL);

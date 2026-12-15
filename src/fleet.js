@@ -36,7 +36,19 @@ const arc = { ds: 0, h: 0, dx: 0, tumble: 0, spin: 0 };
 export function createFleet(scene, road) {
   const group = new THREE.Group(); scene.add(group);
   const paintMat = new THREE.MeshLambertMaterial({ flatShading: true });
-  const detMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  // Head and tail lights glow: picked out by their vertex colour (linear values: warm white, saturated red).
+  // Not cloneable: Material.clone drops onBeforeCompile, so every material that needs it goes through here.
+  const glow = (mat) => {
+    mat.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `
+#include <emissivemap_fragment>
+vec3 vc = vColor.rgb;
+if (vc.r > 0.95 && vc.b > 0.45 && vc.b < 0.75) totalEmissiveRadiance += vc * 0.9;
+if (vc.r > 0.5 && vc.g < 0.03) totalEmissiveRadiance += vc * 0.8;`);
+    };
+    return mat;
+  };
+  const detMat = glow(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
   const colors = COLORS.map((c) => new THREE.Color(c.hex));
   const ent = CARS.map((car) => {
     const parts = car.parts(kit);
@@ -70,6 +82,7 @@ export function createFleet(scene, road) {
     const car = CARS[pe.car] || CARS[0];
     const g = new THREE.Group(); g.rotation.order = 'YXZ';
     const body = kit.mesh(car, COLORS[pe.color] ? COLORS[pe.color].hex : 0xffffff);
+    glow(body.children[1].material); // own material per peer (opacity and dispose are per peer)
     g.add(body);
     const tex = tagTexture(pe.name);
     const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
