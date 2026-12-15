@@ -86,7 +86,22 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute, onVolume
   const roomBtn = h('button', 'go', 'Drive with friends', panel);
   (urlRoom ? roomBtn : soloBtn).classList.add('main');
   const bestEl = h('div', 'bestline', '', panel);
-  h('div', 'hint', 'Keys: arrows or WASD, Space boost. Mouse: move to steer, left button gas. Pad: stick and triggers.', panel);
+  const audioRows = [];
+  const audioRow = (parent) => { // Mute and volume, built twice (menu and HUD) and kept in step
+    const row = h('div', 'tlbtns', null, parent);
+    const mb = h('button', 'small', 'Mute', row);
+    const lab = h('label', 'vol', 'Volume', row);
+    const sl = h('input', null, null, lab);
+    sl.type = 'range'; sl.min = 0; sl.max = 100; sl.title = 'Volume'; sl.setAttribute('aria-label', 'Volume');
+    sl.oninput = () => { onVolume?.(sl.value / 100); setVol(sl.value); if (sl.value > 0) setMuted(false); };
+    sl.onchange = () => sl.blur(); // arrow keys must steer again
+    mb.onclick = () => setMuted(!!onMute());
+    audioRows.push({ mb, sl }); return row;
+  };
+  const setMuted = (m) => audioRows.forEach((r) => { r.mb.textContent = m ? 'Unmute' : 'Mute'; });
+  const setVol = (v) => audioRows.forEach((r) => { r.sl.value = v; });
+  audioRow(panel).classList.add('arow');
+  h('div', 'hint', 'W/S or arrows: gas, brake, steer. Mouse: move steers, left/right button gas/brake. Pad: stick, RT, LT. Near misses boost. Space: back in after a crash.', panel);
 
   // ---- preview ----
   const rend = new THREE.WebGLRenderer({ canvas: cv, alpha: true, antialias: true });
@@ -177,16 +192,9 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute, onVolume
   const roomEl = h('div', 'roomcode', '', tl);
   const statusEl = h('div', 'status', '', tl);
   const btns = h('div', 'tlbtns', null, tl);
-  const muteBtn = h('button', 'small', 'Mute', btns);
+  audioRow(btns);
   const menuBtn = h('button', 'small', 'Menu', btns);
-  const showMute = (m) => { muteBtn.textContent = m ? 'Unmute' : 'Mute'; };
-  showMute(muted);
-  muteBtn.onclick = () => { showMute(!!onMute()); };
-  const volLabel = h('label', 'vol', 'Volume', btns);
-  const vol = h('input', null, null, volLabel);
-  vol.type = 'range'; vol.min = 0; vol.max = 100; vol.value = Math.round(volume * 100); vol.title = 'Volume';
-  vol.oninput = () => { onVolume?.(vol.value / 100); if (vol.value > 0) showMute(false); };
-  vol.onchange = () => vol.blur(); // arrow keys must steer again
+  setVol(Math.round(volume * 100)); setMuted(muted);
   menuBtn.onclick = () => { onMenu(); };
   const tm = h('div', 'tm', null, hud);
   const distEl = h('div', 'dist', '', tm);
@@ -203,6 +211,11 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute, onVolume
   const ramEl = h('div', 'rams', null, br);
   const ring = h('div', 'ring', null, br);
   const ringFill = h('i', null, null, ring);
+  const stk = h('div', 'stk', null, br);
+  const stkTxt = h('b', null, '', stk);
+  const stkPips = h('span', 'pips', null, stk), pips = [0, 1, 2, 3, 4].map(() => h('i', null, null, stkPips));
+  const stkBar = h('i', null, null, h('div', 'stkbar', null, stk));
+  let lastStacks = 0;
   const speedEl = h('div', 'speed', '', br);
   const unit = h('small', null, ' km/h', speedEl);
   const speedNum = document.createTextNode('0');
@@ -238,6 +251,16 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute, onVolume
     set(bestHud, 'best', best > 0 ? 'Best ' + fmtDist(best) : '');
     const bw = Math.round(s.boost * 100);
     if (cache.get('bo') !== bw) { cache.set('bo', bw); boostBar.style.width = bw + '%'; }
+    const nStk = s.stacks | 0;
+    show(stk, 'stkon', nStk > 0);
+    if (nStk > 0) {
+      set(stkTxt, 'stk', '+' + 30 * nStk + ' km/h');
+      pips.forEach((p, i) => p.classList.toggle('on', i < nStk));
+      stkBar.style.width = Math.round(Math.max(0, Math.min(1, (s.stackT || 0) / 5)) * 100) + '%';
+      stk.classList.toggle('max', nStk >= 5);
+      if (nStk > lastStacks) { stk.classList.remove('pop'); void stk.offsetWidth; stk.classList.add('pop'); }
+    }
+    lastStacks = nStk;
     show(safeEl, 'safeon', s.safe > 0);
     if (s.safe > 0) set(safeEl, 'safe', 'Safe ' + Math.ceil(s.safe));
 

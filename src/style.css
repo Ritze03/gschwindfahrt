@@ -5,10 +5,10 @@ html,body{margin:0;height:100%;overflow:hidden;background:#222;font-family:syste
 #ui :focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
 #ui input{user-select:text;-webkit-user-select:text}
 .menu{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;overflow:auto}
-.panel{pointer-events:auto;width:min(440px,94vw);max-height:98vh;overflow:auto;box-sizing:border-box;padding:12px 18px;background:rgba(10,14,24,.88);border-radius:14px;display:flex;flex-direction:column;gap:6px;text-align:center}
+.panel{pointer-events:auto;width:min(440px,94vw);max-height:98vh;overflow:auto;box-sizing:border-box;padding:12px 18px;background:rgba(10,14,24,.88);border-radius:14px;display:flex;flex-direction:column;gap:4px;text-align:center}
 .title{margin:0;font:900 italic clamp(1.8rem,5vh,3rem)/1 "Arial Black",Impact,system-ui,sans-serif;letter-spacing:.02em;text-transform:uppercase;transform:skewX(-8deg);color:#ffd23f;text-shadow:3px 3px 0 #d6361f,5px 5px 0 rgba(0,0,0,.5)}
 .pick{display:flex;align-items:center}
-.stage{flex:1;height:clamp(110px,24vh,200px);min-width:0}
+.stage{flex:1;height:clamp(100px,21vh,180px);min-width:0}
 .preview{width:100%;height:100%;display:block}
 .arrow{width:2.4rem;height:3.2rem;font-size:2.2rem;line-height:1;background:rgba(255,255,255,.12);border:0;border-radius:8px;cursor:pointer}
 .arrow:hover,.small:hover,.sw:hover{background:rgba(255,255,255,.25)}
@@ -34,7 +34,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#222;font-family:syste
 .hud{position:absolute;inset:0;font-weight:700}
 .tl{position:absolute;left:10px;top:10px;display:flex;flex-direction:column;gap:4px;align-items:flex-start;font-size:.9rem}
 .tlbtns{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.vol{display:flex;align-items:center;gap:6px;font-size:.85rem}.vol input{width:90px;accent-color:#ffd23f}
+.arow{justify-content:center}#ui .small{font-size:.85rem;padding:.25em .7em}.vol{display:flex;align-items:center;gap:6px;font-size:.85rem}.vol input{width:90px;accent-color:#ffd23f}
 .tm{position:absolute;left:50%;top:10px;transform:translateX(-50%);text-align:center}
 .dist{font-size:1.6rem;font-weight:800}
 .besthud{font-size:.85rem;opacity:.85}
@@ -48,6 +48,15 @@ html,body{margin:0;height:100%;overflow:hidden;background:#222;font-family:syste
 .rn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:9em}
 .rd{font-variant-numeric:tabular-nums}
 .br{position:absolute;right:14px;bottom:12px;text-align:right}
+.stk{margin:0 0 4px auto;width:150px;font-size:.95rem;color:#4fd6ff}
+.stk .pips{display:flex;gap:3px;justify-content:flex-end;margin:2px 0}
+.stk .pips i{width:18px;height:6px;border-radius:3px;background:rgba(0,0,0,.45)}
+.stk .pips i.on{background:#4fd6ff}
+.stkbar{height:5px;background:rgba(0,0,0,.45);border-radius:3px;overflow:hidden}
+.stkbar i{display:block;height:100%;background:#4fd6ff}
+.stk.max{color:#ffd23f}.stk.max .pips i.on,.stk.max .stkbar i{background:#ffd23f}.stk.max b{text-shadow:0 0 10px #ffd23f}
+.stk.pop{animation:stkpop .3s ease-out}
+@keyframes stkpop{0%{transform:scale(1.35)}100%{transform:scale(1)}}
 .speed{font:900 italic clamp(2.6rem,9vh,4.5rem)/1 "Arial Black",Impact,system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .speed small{font-size:.3em}
 .rams{display:flex;gap:4px;justify-content:flex-end;margin-bottom:4px}
