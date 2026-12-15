@@ -1,0 +1,4 @@
+html,body{margin:0;height:100%;overflow:hidden;background:#222;font-family:system-ui,sans-serif}
+#game{position:fixed;inset:0;width:100%;height:100%;display:block}
+#ui{position:fixed;inset:0;pointer-events:none;color:#fff}
+#ui button{pointer-events:auto;font-size:1.5rem;padding:.6em 1.4em}
