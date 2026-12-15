@@ -155,9 +155,7 @@ function onEvent(ev) {
 const tmp = { x: 0, y: 0, z: 0 }, org = { x: 0, y: 0, z: 0 }, autoInp = { steer: 0, gas: 0, brake: 0, action: false, back: false };
 let acc = 0, last = performance.now();
 function frame(nowMs) {
-  addEventListener('pagehide', leaveNet);
-addEventListener('pageshow', (e) => { if (e.persisted) goMenu(); });
-requestAnimationFrame(frame);
+  requestAnimationFrame(frame);
   const gap = (nowMs - last) / 1000; last = nowMs;
   const dt = Math.min(0.1, gap);
   const inp = game.auto ? Object.assign(autoInp, game.auto) : input.poll();
