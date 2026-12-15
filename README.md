@@ -24,7 +24,7 @@ Right behind another player you sit in their slipstream: less drag and a little 
 
 ## Trucks
 
-Semis have an open trailer: you can drive under it, between the rear wheels and the cab. Only the Micro fits between a truck and a normal car; for any other car the gap is a certain crash.
+Semis are 28 m long and open underneath everywhere behind the cab: you can drive in from behind or from the side, but you must swerve out sideways before the cab. Swerving out from under the trailer counts as a close call. Only the Micro fits between a truck and a normal car; for any other car the gap is a certain crash.
 
 ## Cars
 
