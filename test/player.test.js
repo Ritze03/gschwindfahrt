@@ -318,6 +318,7 @@ test('random inputs for 60 s keep every state value finite', () => {
     step(st, inp, STEP, { road: road(0.004 * Math.sin(i / 500)), traffic: tr, t: i * STEP });
     if (!st.alive) spawn(st, { s: st.s, x: 0, v: 30 });
     for (const k of ['s', 'x', 'v', 'vx', 'dist', 'load', 'boost', 'steer']) assert.ok(Number.isFinite(st[k]), k);
+    assert.ok(st.v >= 0);
   }
 });
 
@@ -370,4 +371,40 @@ test('oncoming: square hit crashes, corner touch only grazes', () => {
   };
   assert.equal(hit(0).alive, false);
   assert.ok(hit(1.52).alive);
+});
+
+// corner clips: same outcome kind for every sub-step offset, bounded speed loss, no stop dead
+test('corner clips 0.1-0.3 m at 60/80/95 m/s: same outcome for all offsets, loss under 25%', () => {
+  for (const v0 of [60, 80, 95]) for (const dir of [1, -1]) for (const ov of [0.1, 0.2, 0.3]) {
+    const cv = dir > 0 ? 25 : -26;
+    const speedDiff = v0 - cv, q = (ov / 1.62 / 0.5) ** 2;
+    if (speedDiff * q > 0.19 * Math.abs(cv)) continue;        // would be a legitimate crash
+    const kinds = new Set();
+    for (let o = 0; o < 20; o++) {
+      const st = make('coupe', { v: v0 });
+      const tr = cars([{ s: 30 + o * (v0 - cv) * STEP / 20, x: 1.62 - ov, v: cv }]);
+      let minV = v0;
+      const n = Math.round(1.2 / STEP);
+      for (let i = 0; i < n && st.alive; i++) {
+        step(st, { steer: 0, gas: 1, brake: 0 }, STEP, { road: road(), traffic: tr, t: i * STEP });
+        assert.ok(st.v >= 0);
+        minV = Math.min(minV, st.v);
+      }
+      kinds.add(st.alive);
+      assert.ok(minV > v0 * 0.75 - 1, `${v0} dir ${dir} ov ${ov} off ${o}: ${minV}`);
+    }
+    assert.equal(kinds.size, 1, `${v0} dir ${dir} ov ${ov}`);
+  }
+});
+
+test('squeeze between cars: 0.2 m too narrow survives above 60 m/s, 1 m too narrow crashes', () => {
+  for (const second of [25, -26]) for (const [narrow, ok] of [[0.2, true], [1, false]]) {
+    const st = make('coupe', { v: 80 });
+    const d = 1.62 - narrow / 2;
+    const tr = cars([{ s: 60, x: -d, v: 25 }, { s: 60, x: d, v: second }]);
+    let minV = 80;
+    for (let i = 0; i < 240 && st.alive; i++) { step(st, gasIn, STEP, { road: road(), traffic: tr, t: i * STEP }); minV = Math.min(minV, st.v); }
+    assert.equal(st.alive, ok, `${second} ${narrow}`);
+    if (ok) assert.ok(minV > 60, `${second} minV ${minV}`);
+  }
 });
