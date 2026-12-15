@@ -25,21 +25,31 @@ const env = { road: road(), traffic: none };
 // one traffic car at (s, x), speed v
 const one = (c) => ({ near: () => [{ id: 'a', lane: 2, s: c.s + (c.v ?? 0) * 0, x: 0, v: 0, dir: 1, w: 1.8, l: 4.2, ...c }] });
 
-test('0 to 90% of top in 5.3-7.2 s for every car', () => {
+test('0 to 95% of top in 4-5 s for the Coupe, 3.5-5.4 s for every car, and it really reaches its top', () => {
   for (const c of CARS) {
     const st = make(c.id);
     let t = 0;
-    while (st.v < 0.9 * c.stats.top && t < 20) { step(st, gasIn, STEP, { ...env, t }); t += STEP; }
-    assert.ok(t > 5.3 && t < 7.2, `${c.id} ${t.toFixed(2)}s`);
+    while (st.v < 0.95 * c.stats.top && t < 20) { step(st, gasIn, STEP, { ...env, t }); t += STEP; }
+    assert.ok(t > 3.5 && t < 5.4, `${c.id} ${t.toFixed(2)}s`);
+    if (c.id === 'coupe') assert.ok(t > 4 && t < 5, `coupe ${t}`);
+    run(st, gasIn, 10, env, t);
+    assert.ok(st.v > 0.999 * c.stats.top, `${c.id} ${st.v}`);
   }
 });
 
-test('coasting is gentle, braking is hard, v never negative', () => {
+test('coasting is gentle, braking is hard (50-62 m/s2), v never negative', () => {
   const st = make('coupe', { v: 60 });
   run(st, idle, 1, env);
   assert.ok(st.v > 55 && st.v < 59.5, st.v);
+  const v = st.v;
+  run(st, { steer: 0, gas: 0, brake: 1 }, 0.5, env);
+  assert.ok((v - st.v) / 0.5 > 50 && (v - st.v) / 0.5 < 62, v - st.v);
   run(st, { steer: 0, gas: 0, brake: 1 }, 3, env);
   assert.equal(st.v, 0);
+  const t = make('supercar', { v: 103 });
+  const s0 = t.s;
+  run(t, { steer: 0, gas: 0, brake: 1 }, 3, env);
+  assert.ok(t.s - s0 > 80 && t.s - s0 < 100, t.s - s0);
 });
 
 test('no sideways movement standing still', () => {
@@ -160,7 +170,7 @@ test('Rally rides rails: no crash, no speed loss, gains boost', () => {
 });
 
 test('near miss once per car, boosts, boost raises top speed', () => {
-  const st = make('coupe', { v: 40 });
+  const st = make('coupe', { v: 90 });
   // car 2.3 m to the side: sides 2.3-1.8 = 0.5 m apart
   const side = { near: () => [{ id: 'n', lane: 3, s: 30, x: 2.3, v: 0, dir: 1, w: 1.8, l: 4.2 }] };
   const ev = run(st, gasIn, 1, { road: road(), traffic: side });
@@ -410,9 +420,9 @@ test('squeeze between cars: 0.2 m too narrow survives above 60 m/s, 1 m too narr
 });
 
 // Close-call stacks
-const KMH = 30 / 3.6;
+const KMH = 15 / 3.6;
 const pass = (id, x = 2.3, v = 0) => ({ near: (s, t) => [{ id, lane: 3, s: 30 + v * t, x, v, dir: 1, w: 1.8, l: 4.2 }] });
-test('one close call: +30 km/h within 0.5 s, ends after 5 s', () => {
+test('one stage: +15 km/h within 0.5 s, ends after 5 s', () => {
   const st = make('coupe', { v: 40 });
   run(st, gasIn, 3, env);
   const base = st.v;
@@ -426,13 +436,13 @@ test('one close call: +30 km/h within 0.5 s, ends after 5 s', () => {
 });
 
 test('five stack, a sixth only resets the timer, a call after 3 s gives 5 not 7', () => {
-  const st = make('coupe', { v: 40 });
-  for (let i = 0; i < 6; i++) { st.s = 20; run(st, idle, 0.4, { road: road(), traffic: pass('c' + i) }, i); }
+  const st = make('coupe', { v: 90 });
+  for (let i = 0; i < 6; i++) { st.s = 20; st.v = 90; st.wd = 2; run(st, idle, 0.4, { road: road(), traffic: pass('c' + i) }, i); }
   assert.equal(st.stacks, 5);
   assert.equal(st.stackT <= 5 && st.stackT > 4, true, st.stackT);
   run(st, gasIn, 3, env, 10);
   assert.ok(st.stackT < 2.1 && st.stackT > 1.7, st.stackT);
-  st.s = 20; run(st, gasIn, 0.4, { road: road(), traffic: pass('late') }, 20);
+  st.s = 20; st.wd = 2; run(st, gasIn, 0.4, { road: road(), traffic: pass('late') }, 20);
   assert.ok(st.stackT <= 5 && st.stackT > 4.5, st.stackT);
   assert.equal(st.stacks, 5);
 });
@@ -446,7 +456,7 @@ test('crash and spawn clear stacks', () => {
   assert.equal(st.stacks, 0); assert.equal(st.stackT, 0);
 });
 
-test('five stacks: top + 150 km/h reached within the 5 s, held, then falls smoothly', () => {
+test('five stacks: top + 75 km/h reached within the 5 s, held, then falls smoothly', () => {
   const st = make('coupe', { v: 0 });
   run(st, gasIn, 25, env);
   const top = st.v;
@@ -496,4 +506,265 @@ test('safe time: passing through a car is no close call, a genuine pass is', () 
   const pass = make('coupe', { v: 40, safe: true });
   const ev = run(pass, gasIn, 1, { road: road(), traffic: { near: () => [{ id: 'n', s: 30, x: 2.3, v: 0, dir: 1, w: 1.8, l: 4.2 }] } });
   assert.equal(ev.filter((e) => e.type === 'near').length, 1);
+});
+
+// ---- large vehicles, semis, slipstream, weaving (explicit x values: 3.7 m lanes, whatever config says)
+const LW = 3.7;
+const truck = { w: 2.72, l: 8.5, large: true };
+const medium = { w: 1.8, l: 4.2 };
+const vehicle = (o) => ({ dir: o.v < 0 ? -1 : 1, lane: 2, ...o });
+const clamp1 = (a) => Math.max(-1, Math.min(1, a));
+const noAbility = (st) => { st.ramLeft = 0; st.charge = 0; return st; };
+
+// the player aimed `off` m from the middle of the gap between two vehicles LW apart; the second one `stag` m ahead of the first.
+// The pair meets the player staggered: for an oncoming one the stagger is the one at the moment the player reaches the first.
+function squeeze(id, A, B, off, stag, v0, dirB = 1) {
+  const st = noAbility(make(id, { v: v0 }));
+  const a = vehicle({ ...A, id: 'a', x: -LW / 2, v: 25 }), b = vehicle({ ...B, id: 'b', x: LW / 2, v: dirB < 0 ? -26 : 25 });
+  st.x = ((a.x + a.w / 2) + (b.x - b.w / 2)) / 2 + off;
+  const d = make(id, { v: v0 });
+  let tm = 0;
+  for (let i = 0; i < 600; i++, tm += STEP) { if (d.s + 1.9 >= 60 + 25 * tm - A.l / 2) break; step(d, gasIn, STEP, env); }
+  let min = v0;
+  for (let i = 0; i < 400 && st.alive; i++) {
+    const t = i * STEP;
+    a.s = 60 + 25 * t; b.s = 60 + stag + 25 * tm + b.v * (t - tm);
+    step(st, gasIn, STEP, { road: road(), traffic: { near: () => [a, b] }, t });
+    min = Math.min(min, st.v);
+  }
+  return { alive: st.alive, s: st.s, min };
+}
+
+test('large vehicles count with full width (cars with 90%)', () => {
+  const bumps = (c) => {
+    const st = make('coupe', { v: 25, x: 2.1 });
+    return run(st, idle, 0.3, { road: road(), traffic: { near: (s, t) => [vehicle({ id: 'c', s: 3 + 25 * t, x: 0, v: 25, ...c })] } })
+      .filter((e) => e.type === 'bump').length;
+  };
+  // 2.1 m from a truck's centre is inside its full half-width 1.36 + 0.81, outside 90% of it
+  assert.ok(bumps({ w: 2.72, l: 8.5, large: true }) > 0);
+  assert.equal(bumps({ w: 2.72, l: 8.5 }), 0);
+});
+
+test('between a truck and a medium car only the Micro fits; Roadster and the rest crash for sure', () => {
+  for (const c of CARS) for (const [name, B] of [['medium', medium], ['truck', truck]]) for (const dirB of [1, -1]) {
+    for (const v0 of [34, 60, 85]) for (const off of [-0.05, 0, 0.05]) for (const stag of [-6, -3, 0, 1.5, 3, 6]) {
+      const r = squeeze(c.id, truck, B, off, stag, v0, dirB);
+      if (c.id === 'micro' && name === 'medium') assert.ok(r.alive && r.min > v0 * 0.9, `micro through ${dirB} ${v0} ${off} ${stag}: ${r.min}`);
+      else assert.equal(r.alive, false, `${c.id} ${name} ${dirB} v ${v0} off ${off} stag ${stag}`);
+    }
+  }
+});
+
+test('truck and medium car: the Micro gets through without a stop, within 5 cm of the centre', () => {
+  for (const off of [-0.05, -0.02, 0, 0.02, 0.05]) {
+    const r = squeeze('micro', truck, medium, off, 0, 80);
+    assert.ok(r.alive && r.s > 100 && r.min > 79.5, `${off} ${r.min}`);
+  }
+});
+
+// a semi: centre (s, x), 16 m long; under = true
+const semi = (o) => vehicle({ id: 'S', w: 2.72, l: 16, large: true, under: true, x: 0, ...o });
+function drive(st, input, secs, sm, hold) {
+  const evs = [], n = Math.round(secs / STEP);
+  for (let i = 0; i < n && st.alive; i++) {
+    const t = i * STEP, c = { ...sm, s: sm.s + sm.v * t };
+    if (hold) st.v = hold;
+    const inp = typeof input === 'function' ? input(st, t) : input;
+    for (const e of step(st, inp, STEP, { road: road(), traffic: { near: () => [c] }, t })) evs.push({ ...e });
+  }
+  return evs;
+}
+
+test('semi: driving in from behind between the rear wheels is free, the cab crashes you like any end hit', () => {
+  const st = make('coupe', { v: 40 });
+  const evs = drive(st, gasIn, 4, semi({ s: 30, v: 25 }));
+  const crash = evs.find((e) => e.type === 'crash');
+  assert.ok(crash && crash.id === 'S' && !st.alive);
+  assert.ok(st.s > 30 && st.s < 120, st.s);   // went under the trailer first (crashed past the centre + 1.6 m at 25 m/s)
+  assert.equal(evs.filter((e) => e.type === 'bump').length, 0);
+});
+
+test('semi: a wheel set only pushes you aside, never crashes or squeezes', () => {
+  for (const [x0, away] of [[1.2, 'in'], [1.5, 'out'], [-1.2, 'in'], [-1.5, 'out']]) {
+    const st = make('coupe', { v: 40, x: x0 });
+    const sm = semi({ s: 40, v: 25 });
+    const evs = drive(st, idle, 0.25, sm);   // nose reaches the rear wheels, tail still behind them
+    let t = 0.25, ev2 = [];
+    while (st.alive && st.s - (sm.s + sm.v * t) < -1.5 && t < 3) { ev2 = ev2.concat(drive(st, idle, 0.05, { ...sm, s: sm.s + sm.v * t }, 0)); t += 0.05; }
+    assert.ok(st.alive && ![...evs, ...ev2].some((e) => e.type === 'crash'), `${x0}`);
+    if (away === 'in') assert.ok(Math.abs(st.x) < 0.3, `${x0} ${st.x}`); else assert.ok(Math.abs(st.x) > 2.1, `${x0} ${st.x}`);
+  }
+});
+
+test('semi: driving in from the side, staying under and leaving sideways work at any speed', () => {
+  // equal speed, alongside the middle of the trailer: enter from the side, stay 2 s, leave on the other side
+  const st = make('coupe', { v: 25, x: -4.5 });
+  const sm = semi({ s: 100, v: 25 }); st.s = 100;
+  const evs = [];
+  const hold = (s) => ({ steer: clamp1(-s.x * 0.6 - s.vx * 0.12), gas: 0, brake: 0 });
+  evs.push(...drive(st, hold, 1.5, sm, 25));
+  assert.ok(Math.abs(st.x) < 0.5, st.x);
+  evs.push(...drive(st, hold, 2, { ...sm, s: sm.s + 25 * 1.5 }, 25));
+  assert.ok(st.alive && Math.abs(st.x) < 0.5);
+  evs.push(...drive(st, { steer: 1, gas: 0, brake: 0 }, 1.5, { ...sm, s: sm.s + 25 * 3.5 }, 25));
+  assert.ok(st.alive && st.x > 2.3, st.x);
+  assert.ok(!evs.some((e) => e.type === 'crash' || e.type === 'bump'), evs.map((e) => e.type).join());
+});
+
+test('semi: oncoming - head on crashes, beside it is a close pass, wheels are not solid', () => {
+  const hit = make('coupe', { v: 40 });
+  const e1 = drive(hit, gasIn, 3, semi({ s: 250, v: -26, dir: -1 }));
+  assert.ok(e1.some((e) => e.type === 'crash' && e.id === 'S') && !hit.alive);
+  const side = make('coupe', { v: 40, x: 2.3 });
+  const e2 = drive(side, gasIn, 3, semi({ s: 250, v: -26, dir: -1 }));
+  assert.ok(side.alive && !e2.some((e) => e.type === 'crash'));
+  assert.equal(e2.filter((e) => e.type === 'near').length, 1);
+  const half = make('coupe', { v: 40, x: 1.6 });
+  drive(half, gasIn, 3, semi({ s: 250, v: -26, dir: -1 }));
+  assert.equal(half.alive, false);
+});
+
+test('semi: its centre passing over you is a close call, once', () => {
+  const st = make('coupe', { v: 90 });
+  const evs = drive(st, gasIn, 2.5, semi({ s: 4, v: 85 }));   // same direction, the cab holds you back at 97% of its speed
+  const n = evs.filter((e) => e.type === 'near');
+  assert.equal(n.length, 1, evs.map((e) => e.type).join());
+  assert.equal(n[0].count, true);
+  assert.ok(st.alive && st.stacks === 1);
+});
+
+// ---- weaving and full speed for boosts
+const wall = (spacing, v = 25) => ({ near: (s, t, back, ahead, out = []) => {
+  out.length = 0;
+  const lo = s - back, hi = s + ahead;
+  for (let k = Math.floor((lo - v * t) / spacing); k * spacing + v * t <= hi; k++) {
+    const cs = k * spacing + v * t;
+    if (cs < lo) continue;
+    for (const x of [-2.3, 2.3]) out.push(vehicle({ id: k + ':' + x, s: cs, x, v, ...medium }));
+  }
+  return out;
+} });
+
+test('20 s straight between two lanes at top speed past many cars: exactly one stage', () => {
+  const st = make('coupe', { v: 90 });
+  let max = 0, counted = 0, near = 0;
+  const tr = wall(15);
+  for (let i = 0; i < 20 / STEP; i++) {
+    for (const e of step(st, gasIn, STEP, { road: road(), traffic: tr, t: i * STEP })) if (e.type === 'near') { near++; if (e.count) counted++; }
+    max = Math.max(max, st.stacks);
+  }
+  assert.ok(st.alive && near > 40, near);
+  assert.equal(counted, 1);
+  assert.equal(max, 1);
+});
+
+test('weaving past the same cars gets more stages', () => {
+  const st = make('coupe', { v: 90 });
+  let counted = 0, max = 0;
+  // cars at +-2.3 m; the driver passes them at x = 0, then at x = 4.6 or -4.6 (one side only), switching every 150 m
+  const tr = { near: (s, t, b, a, out = []) => {
+    out.length = 0;
+    for (let k = Math.floor((s - b) / 15); k * 15 <= s + a; k++) if (k * 15 >= s - b) out.push(vehicle({ id: 'w' + k, s: k * 15, x: Math.floor(k / 10) % 2 ? 2.3 : -2.3, v: 0, ...medium }));
+    return out;
+  } };
+  for (let i = 0; i < 20 / STEP && st.alive; i++) {
+    st.x = Math.floor((st.s + 7.5) / 150) % 2 ? 4.6 : 0;
+    if (st.x !== 0 && st.x !== 4.6) throw new Error('x');
+    for (const e of step(st, { steer: 0, gas: 1, brake: 0 }, STEP, { road: road(), traffic: tr, t: i * STEP })) if (e.type === 'near' && e.count) counted++;
+    max = Math.max(max, st.stacks);
+  }
+  assert.ok(st.alive);
+  assert.ok(counted >= 5 && max >= 2, `${counted} ${max}`);
+});
+
+test('a close call only counts at 95% of top speed; others emit near but give nothing and keep the timer', () => {
+  const slow = make('coupe', { v: 80 });   // 89% of 90
+  const ev = run(slow, idle, 0.4, { road: road(), traffic: pass('p', 2.3, 0) });
+  const n = ev.filter((e) => e.type === 'near');
+  assert.equal(n.length, 1); assert.equal(n[0].count, false);
+  assert.equal(slow.stacks, 0); assert.equal(slow.stackT, 0);
+  const t = make('coupe', { v: 80 });
+  t.stacks = 2; t.stackT = 2;
+  run(t, idle, 0.4, { road: road(), traffic: pass('p', 2.3, 0) });
+  assert.equal(t.stacks, 2); assert.ok(t.stackT < 1.7, t.stackT);
+  const fast = make('coupe', { v: 87 });   // 96.7%
+  const e2 = run(fast, idle, 0.4, { road: road(), traffic: pass('p', 2.3, 0) });
+  assert.equal(e2.filter((e) => e.type === 'near' && e.count === true).length, 1);
+  assert.equal(fast.stacks, 1);
+});
+
+test('weave rule: the first call is free, then 1.5 m sideways since the last counted one; stages running out do not reset it', () => {
+  const st = make('coupe', { v: 90 });
+  const p = (id, x) => ({ near: (s, t) => [vehicle({ id, s: 30 + 0 * t, x: x + 2.3, v: 0, ...medium })] });
+  const call = (id, x, t0) => { st.s = 20; st.x = x; st.v = 90; return run(st, gasIn, 0.4, { road: road(), traffic: p(id, x) }, t0).filter((e) => e.type === 'near')[0]; };
+  assert.equal(call('a', 0, 0).count, true);
+  assert.equal(call('b', 0, 1).count, false);
+  assert.equal(call('c', 1.4, 2).count, false);
+  assert.equal(call('d', 1.6, 3).count, true);
+  assert.equal(st.stacks, 2);
+  run(st, gasIn, 6, env, 4);                // stages run out
+  assert.equal(st.stacks, 0);
+  assert.equal(call('e', 1.6, 11).count, false);
+  assert.equal(call('f', -0.4, 12).count, true);   // 2.0 m from where the last one counted
+  const ev = run(make('coupe', { v: 90 }), gasIn, 0.1, env);
+  assert.ok(ev.every((e) => typeof e.count === 'boolean'));
+});
+
+// ---- slipstream
+const peer = (st, { rel = 15, ...o } = {}) => ({ s: st.s + rel, x: st.x, v: 80, alive: true, stale: false, ...o });
+// peers stay `rel` m ahead of the car
+function follow(st, o, secs, t0 = 0) { for (let i = 0; i < secs / STEP; i++) step(st, gasIn, STEP, { ...env, t: t0 + i * STEP, peers: o && [peer(st, o)] }); }
+function drafted(id, o, secs, v0, gas = gasIn) {
+  const st = make(id, { v: v0 });
+  for (let i = 0; i < secs / STEP; i++) step(st, gas, STEP, { ...env, t: i * STEP, peers: [peer(st, o)] });
+  return st;
+}
+
+test('slipstream: top speed +10%, noticeably more pull, rises in 0.5 s, falls in 1 s', () => {
+  const a = drafted('coupe', {}, 4, 90);
+  assert.equal(a.draft, 1);
+  assert.ok(a.v > 90 * 1.08 && a.v < 90 * 1.11, a.v);
+  const plain = make('coupe', { v: 90 }); run(plain, gasIn, 4, env);
+  assert.ok(plain.v < 90.1);
+  // acceleration near the top, +30% and more
+  const gain = (peers) => { const s = make('coupe', { v: 75 }); s.draft = peers ? 1 : 0; follow(s, peers ? {} : null, 0.5); return s.v - 75; };
+  assert.ok(gain(true) > gain(false) * 1.3, `${gain(true)} ${gain(false)}`);
+  // rise and fall
+  const r = make('coupe', { v: 60 });
+  follow(r, {}, 0.25);
+  assert.ok(r.draft > 0.4 && r.draft < 0.6, r.draft);
+  const f = make('coupe', { v: 60 }); f.draft = 1;
+  run(f, gasIn, 0.5, env);
+  assert.ok(f.draft > 0.45 && f.draft < 0.55, f.draft);
+  run(f, gasIn, 0.55, env);
+  assert.equal(f.draft, 0);
+});
+
+test('slipstream: strongest within 20 m, fades to 0 at 45 m, the gain fades smoothly after pulling out', () => {
+  const d = (rel) => { const st = make('coupe', { v: 60 }); follow(st, { rel }, 2); return st.draft; };
+  assert.equal(d(15), 1); assert.equal(d(20), 1);
+  assert.ok(d(32.5) > 0.45 && d(32.5) < 0.55, d(32.5));
+  assert.equal(d(46), 0); assert.equal(d(3.5), 0);
+  // pulling out: the speed above the normal top falls without a jump
+  const st = drafted('coupe', {}, 4, 90);
+  let prev = st.v, worst = 0, v0 = st.v;
+  for (let i = 0; i < 4 / STEP; i++) { step(st, gasIn, STEP, { ...env, t: i * STEP }); worst = Math.max(worst, prev - st.v); prev = st.v; }
+  assert.ok(worst < 16 * STEP && st.v < 90.3 && v0 > 97, `${worst} ${st.v}`);
+});
+
+test('slipstream: not for stale, dead, sideways, behind, slow players or traffic', () => {
+  for (const o of [{ stale: true }, { alive: false }, { x: 1.7 }, { x: -2.5 }, { rel: -10 }, { rel: 3 }, { rel: 50 }, { v: 15 }]) {
+    const st = make('coupe', { v: 60 });
+    follow(st, o, 1);
+    assert.equal(st.draft, 0, JSON.stringify(o));
+  }
+  const ok = make('coupe', { v: 60 });
+  follow(ok, { x: ok.x + 1.5 }, 1);
+  assert.ok(ok.draft > 0);
+  const t = make('coupe', { v: 60 });
+  run(t, gasIn, 1, { road: road(), traffic: { near: () => [vehicle({ id: 'x', s: 20, x: 5, v: 80, ...medium })] } });
+  assert.equal(t.draft, 0);
+  assert.equal(make('coupe').draft, 0);
+  spawn(ok, { s: 0, x: 0, v: 0 }); assert.equal(ok.draft, 0);
 });
