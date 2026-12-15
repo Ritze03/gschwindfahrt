@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeLoc, decodeLoc, cleanHi, SendGate, ClockFilter, SharedClock, Track, createNet } from '../src/net.js';
+import { applySample, encodeLoc, decodeLoc, cleanHi, SendGate, ClockFilter, SharedClock, Track, createNet } from '../src/net.js';
 
 // small seeded random
 let seed = 7; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
@@ -89,32 +89,88 @@ test('send gate allows 15 per second at 60 fps and forces on demand', () => {
   assert.ok(g.ok(1000, false) && g.ok(1000.001, true));
 });
 
-// Leader (smaller id) created at t=0, follower created 100 s later with raw clock of a different origin.
-// The follower adopts the room's time at first contact, then follows the leader gently.
-test('two peers converge on one clock under asymmetric delay and do not run away', () => {
-  let now = 0;
-  const L = new SharedClock(() => now + 3), F = new SharedClock(() => now + 5000);
-  const dLF = 0.12, dFL = 0.03; // leader->follower slow, follower->leader fast
-  let f = null, met = false, maxErr = 0, nextProbe = 100, started = false;
-  const lead0 = L.offset;
-  for (now = 0; now < 700; now += 1 / 60) {
-    L.time();
-    if (now >= 100 && !started) { started = true; f = new ClockFilter(); F.time(); } // follower joins
-    if (!started) continue;
-    F.time();
-    if (now >= nextProbe) {
-      nextProbe = now + (nextProbe < 100.7 ? 0.15 : 2);
-      const out = dFL + rnd() * 0.01, back = dLF + rnd() * 0.01; // follower asks the leader
-      const peerTime = now + out + 3 + L.offset;      // leader's time at arrival
-      const rawBack = now + out + back + 5000;       // follower's raw at reply
-      const wanted = f.add(out + back, peerTime + (out + back) / 2 - rawBack);
-      if (!met) { met = true; if (wanted - F.offset > 1) F.jump(wanted); else F.follow(wanted); } else F.follow(wanted);
+// Room clock is 100 s old when a newcomer (time 0) arrives; the older clock must win whatever the ids.
+for (const newcomerSmaller of [true, false]) {
+  test(`newcomer with ${newcomerSmaller ? 'smaller' : 'larger'} id adopts the room clock; room never goes back`, () => {
+    let now = 0;
+    const sR = 3, sN = 5000; // raw origins differ
+    const R = new SharedClock(() => now + sR);
+    let N = null, fR = new ClockFilter(), fN = new ClockFilter();
+    const dRN = 0.04, dNR = 0.05; // asymmetric
+    let nextProbe = 100, lastR = -Infinity, maxErr = 0;
+    const probe = (asker, askerStart, fa, other, otherStart, followOk) => {
+      const peerTime = now + dRN + otherStart + other.offset;
+      const rawBack = now + dRN + dNR + askerStart;
+      applySample(asker, fa, dRN + dNR, peerTime + (dRN + dNR) / 2 - rawBack, followOk);
+    };
+    for (now = 0; now < 130; now += 1 / 60) {
+      const t = R.time(); assert.ok(t >= lastR, `room went back at ${now}`); lastR = t;
+      if (now >= 100 && !N) N = new SharedClock(() => now + sN);
+      if (!N) continue;
+      N.time();
+      if (now >= nextProbe) {
+        nextProbe = now + (nextProbe < 100.7 ? 0.15 : 2);
+        probe(N, sN, fN, R, sR, !newcomerSmaller);
+        probe(R, sR, fR, N, sN, newcomerSmaller);
+      }
+      if (now > 102) maxErr = Math.max(maxErr, Math.abs(N.time() - R.time()));
     }
-    if (now > 160) maxErr = Math.max(maxErr, Math.abs(F.time() - L.time()));
+    assert.ok(maxErr < 0.05, `err ${maxErr}`);
+    assert.ok(Math.abs(R.time() - 130) < 0.05, 'room time not disturbed');
+  });
+}
+
+test('follower does not run away over 10 simulated minutes', () => {
+  let now = 0;
+  const L = new SharedClock(() => now), F = new SharedClock(() => now * 1.0001 + 40); // follower raw drifts 100 ppm
+  const f = new ClockFilter(); let nextP = 0;
+  for (now = 0; now < 600; now += 1 / 60) {
+    L.time(); F.time();
+    if (now >= nextP) {
+      nextP += 2;
+      const out = 0.12, back = 0.03, rawBack = (now + out + back) * 1.0001 + 40;
+      applySample(F, f, out + back, now + out + L.offset + (out + back) / 2 - rawBack, true);
+    }
   }
-  assert.ok(maxErr < 0.08, `err ${maxErr}`); // bounded by half the asymmetry (45 ms) plus jitter
-  assert.equal(L.offset, lead0, 'leader follows nobody');
-  assert.ok(Math.abs(L.time() - (700 + lead0 + 3)) < 1e-6 + 0.02, 'no runaway');
+  assert.ok(Math.abs(F.time() - L.time()) < 0.08);
+});
+
+test('filter drops samples from before the other side jumped', () => {
+  const f = new ClockFilter();
+  f.add(0.01, 5); f.add(0.05, 105);
+  assert.equal(f.best(), 105);
+});
+
+function fakeJoin() {
+  const actions = {}, room = {
+    ready: Promise.resolve(),
+    makeAction: (n) => (actions[n] = { sent: [], send: async (d, o) => { actions[n].sent.push([d, o]); }, onMessage: (h) => { actions[n].h = h; return () => {}; } }),
+    onUserJoin: (h) => { room.j = h; return () => {}; }, onUserLeave: (h) => { room.l = h; return () => {}; }, onError: () => () => {},
+    getSelf: async () => ({ peerId: 'zzz' }), leave: async () => {},
+  };
+  return { room, actions, joinRoom: () => room };
+}
+const tick = () => new Promise((r) => setTimeout(r, 20));
+const sampleLoc = (sent) => encodeLoc(sent, { s: 100, x: 0, v: 10, vx: 0, alive: true, dist: 5 });
+
+test('early hi/loc create the peer once; silent peer returns after 10 s', async () => {
+  const fj = fakeJoin(); let ms = 1000;
+  const net = createNet({ room: 'abc', name: 'me', car: 1, color: 2 }, { joinRoom: fj.joinRoom, now: () => ms });
+  await tick();
+  fj.actions.hi.h({ name: 'Anna', car: 3, color: 4 }, { peerId: 'p1' }); // before onUserJoin
+  fj.actions.loc.h(sampleLoc(10), { peerId: 'p1' });
+  fj.room.j({ peerId: 'p1', userId: 'p1' });
+  assert.equal(fj.actions.hi.sent.length, 1, 'our hi sent exactly once');
+  let l = net.peers();
+  assert.equal(l.length, 1); assert.equal(l[0].name, 'Anna'); assert.equal(l[0].car, 3);
+  assert.equal(net.status, 'connected');
+  ms += 3000; assert.equal(net.peers()[0].stale, true);
+  ms += 7000; assert.equal(net.peers().length, 0, 'silent peer left out');
+  fj.actions.loc.h(sampleLoc(20), { peerId: 'p1' });
+  l = net.peers(); assert.equal(l.length, 1); assert.equal(l[0].name, 'Anna'); assert.equal(l[0].stale, false);
+  fj.room.l({ peerId: 'p1', userId: 'p1' });
+  assert.equal(net.peers().length, 0);
+  await net.leave();
 });
 
 test('clock never runs backwards while slewing', () => {
@@ -126,8 +182,8 @@ test('clock never runs backwards while slewing', () => {
 
 test('clock filter prefers lowest round trip', () => {
   const f = new ClockFilter();
-  f.add(0.3, 5); f.add(0.05, 1); f.add(0.2, 9);
-  assert.equal(f.best(), 1);
+  f.add(0.3, 5); f.add(0.05, 5.1); f.add(0.2, 4.9);
+  assert.equal(f.best(), 5.1);
 });
 
 test('solo room: no network, status alone, time starts at 0', async () => {
