@@ -31,15 +31,16 @@ export default {
     for (const s of [-1, 1]) {
       d.push(box(0.18, 0.16, 0.06, { x: s * 0.72, y: 0.78, z: -1.95, color: 0xfff1c8 })); // headlights
       d.push(box(0.3, 0.14, 0.06, { x: s * 0.62, y: 0.88, z: 1.94, color: 0xd01818 }));   // tail lights
-      for (const x of [0.2, 0.43]) { // spotlights: diamond shaped
-        d.push(box(0.14, 0.14, 0.08, { x: s * x, y: 0.78, z: -1.95, rz: Math.PI / 4, color: 0xfff6d8 }));
+      for (const x of [0.2, 0.43]) { // spotlights: two boxes, one turned, make an octagon
+        d.push(box(0.14, 0.14, 0.08, { x: s * x, y: 0.78, z: -1.95, color: 0xfff6d8 }));
+        d.push(box(0.14, 0.14, 0.07, { x: s * x, y: 0.78, z: -1.945, rz: Math.PI / 4, color: 0xfff6d8 }));
       }
       d.push(box(0.1, 0.1, 1.5, { x: s * 0.84, y: 0.5, color: STEEL }));  // rub rail
       for (const z of [-0.5, 0, 0.5]) d.push(box(0.04, 0.16, 0.12, { x: s * 0.88, y: 0.5, z, color: 0x30343a }));
       for (const z of [-1.3, 1.3]) {
         d.push(wheel(0.32, 0.2, { x: s * 0.78, y: 0.32, z }));
         d.push(box(0.12, 0.1, 0.8, { x: s * 0.82, y: 0.72, z, color: DARK })); // square arch flare
-        d.push(box(0.2, 0.2, 0.03, { x: s * 0.78, y: 0.22, z: z + Math.sign(z) * 0.36, color: 0xc81e1e })); // mud flap
+        d.push(box(0.2, 0.2, 0.03, { x: s * 0.78, y: 0.22, z: z + Math.sign(z) * 0.36, color: 0x8a1a1a })); // mud flap
       }
       [-0.8, -0.6, -0.4, -0.2].forEach((z, i) =>
         d.push(box(0.03, 0.34, 0.1, { x: s * 0.82, y: 0.78, z, rx: 0.55, color: i % 2 ? B : A })));

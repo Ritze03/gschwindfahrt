@@ -72,7 +72,8 @@ const ui = createUI(document.getElementById('ui'), {
     running = true; ui.showHud(); audio.resume();
   },
   onMenu() { goMenu(); },
-  onMute() { audio.setMuted(!audio.muted); },
+  onMute() { audio.setMuted(!audio.muted); return audio.muted; },
+  volume: audio.volume ?? 0.8, muted: audio.muted, onVolume: (v) => audio.setVolume?.(v),
 });
 
 // Lane that is freest when the 2 s of safety end (traffic is a pure function of s and t)

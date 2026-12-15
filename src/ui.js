@@ -25,7 +25,7 @@ function h(tag, cls, text, parent) {
 const fmtDist = d => d >= 1000 ? (d / 1000).toFixed(2) + ' km' : Math.floor(d) + ' m';
 const css = n => '#' + n.toString(16).padStart(6, '0');
 
-export function createUI(root, { cars, colors, onStart, onMenu, onMute }) {
+export function createUI(root, { cars, colors, onStart, onMenu, onMute, onVolume, volume = 0.8, muted = false }) {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { /* ignore */ }
   const urlRoom = new URLSearchParams(location.search).get('room') || '';
@@ -103,7 +103,7 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute }) {
     model = kit.mesh(cars[car], colors[color].hex);
     scene.add(model);
     const L = cars[car].length;
-    cam.position.set(0, L * 0.5, L * 2.1 + 2.5); cam.lookAt(0, 0.6, 0);
+    cam.position.set(0, L * 0.38, L * 1.5 + 1.8); cam.lookAt(0, 0.6, 0);
   }
   function frame(now) {
     raf = requestAnimationFrame(frame);
@@ -119,8 +119,8 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute }) {
     pollPad();
   }
   function pollPad() {
-    const p = navigator.getGamepads && [...navigator.getGamepads()].find(Boolean);
-    if (!p) return;
+    const p = document.hasFocus() && navigator.getGamepads && [...navigator.getGamepads()].find(Boolean);
+    if (!p) { padHeld = false; return; }
     const dir = p.buttons[15]?.pressed || p.axes[0] > 0.6 ? 1 : p.buttons[14]?.pressed || p.axes[0] < -0.6 ? -1 : 0;
     const a = p.buttons[0]?.pressed;
     if (!padHeld && (dir || a)) { if (a) start(urlRoom ? 'room' : 'solo'); else go(dir); }
@@ -179,7 +179,14 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute }) {
   const btns = h('div', 'tlbtns', null, tl);
   const muteBtn = h('button', 'small', 'Mute', btns);
   const menuBtn = h('button', 'small', 'Menu', btns);
-  muteBtn.onclick = () => { onMute(); };
+  const showMute = (m) => { muteBtn.textContent = m ? 'Unmute' : 'Mute'; };
+  showMute(muted);
+  muteBtn.onclick = () => { showMute(!!onMute()); };
+  const volLabel = h('label', 'vol', 'Volume', btns);
+  const vol = h('input', null, null, volLabel);
+  vol.type = 'range'; vol.min = 0; vol.max = 100; vol.value = Math.round(volume * 100); vol.title = 'Volume';
+  vol.oninput = () => { onVolume?.(vol.value / 100); if (vol.value > 0) showMute(false); };
+  vol.onchange = () => vol.blur(); // arrow keys must steer again
   menuBtn.onclick = () => { onMenu(); };
   const tm = h('div', 'tm', null, hud);
   const distEl = h('div', 'dist', '', tm);

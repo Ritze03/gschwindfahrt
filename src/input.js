@@ -48,6 +48,7 @@ export function createInput(target, { nav = globalThis.navigator, now = () => pe
   };
   const ku = (e) => keys.delete(e.code);
   const mm = (e) => {
+    if (e.target?.closest?.(UI)) return; // dragging the volume slider must not steer
     moved += Math.abs(e.movementX ?? 0) + Math.abs(e.movementY ?? 0);
     if (e.movementX === undefined && mouseX !== e.clientX) moved += Math.abs(e.clientX - mouseX);
     mouseX = e.clientX;
@@ -66,7 +67,8 @@ export function createInput(target, { nav = globalThis.navigator, now = () => pe
   for (const k in ev) target.addEventListener(k, ev[k]);
 
   function pad() {
-    const list = nav?.getGamepads?.() || [];
+    const bg = typeof document !== 'undefined' && !document.hasFocus(); // no pad input into a background window
+    const list = bg ? [] : nav?.getGamepads?.() || [];
     let p = null;
     for (const g of list) if (g && g.connected !== false) { p = g; break; }
     lastPad = p;

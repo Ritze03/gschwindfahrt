@@ -29,7 +29,7 @@ function dialTexture(kind) {
   const cv = document.createElement('canvas'); cv.width = cv.height = 128;
   const g = cv.getContext('2d'); if (!g) return null;
   g.fillStyle = '#101014'; g.fillRect(0, 0, 128, 128);
-  const a = (v) => 0.75 * Math.PI + v * 1.5 * Math.PI;
+  const a = (v) => Math.PI * (1 + v);
   const zones = kind === 'speed'
     ? [[0, 0.6, '#40c0ff'], [0.6, 0.85, '#ffc030'], [0.85, 1, '#ff3030']]
     : [[0, 0.6, '#40e070'], [0.6, 0.8, '#ffc030'], [0.8, 1, '#ff3030']];
@@ -42,7 +42,7 @@ function dialTexture(kind) {
     g.lineTo(64 + Math.cos(an) * 47, 64 + Math.sin(an) * 47); g.stroke();
   }
   g.fillStyle = '#c0c0c8'; g.font = 'bold 12px sans-serif'; g.textAlign = 'center';
-  g.fillText(kind === 'speed' ? 'KM/H' : 'RPM', 64, 100);
+  g.fillText(kind === 'speed' ? 'KM/H' : 'RPM', 64, 84);
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
@@ -72,12 +72,12 @@ export function createCockpit(camera) {
   // Frame: slim A-pillars, header, mirror.
   for (const s of [-1, 1]) part(rig, new THREE.BoxGeometry(0.07, 1.3, 0.06), 0x1a1a1e, s * 1.2, 0.12, -1.0, 0, 0, s * 0.1);
   part(rig, new THREE.BoxGeometry(2.6, 0.12, 0.06), 0x1a1a1e, 0, 0.69, -1.0);
-  part(rig, new THREE.BoxGeometry(0.02, 0.1, 0.02), 0x222226, 0, 0.58, -0.97);
-  part(rig, new THREE.BoxGeometry(0.34, 0.1, 0.05), 0x1a1a1e, 0, 0.5, -0.95);
-  part(rig, new THREE.PlaneGeometry(0.31, 0.08), 0x6a8aa0, 0, 0.5, -0.923);
+  part(rig, new THREE.BoxGeometry(0.02, 0.1, 0.02), 0x222226, 0.42, 0.58, -0.97);
+  part(rig, new THREE.BoxGeometry(0.34, 0.1, 0.05), 0x1a1a1e, 0.42, 0.5, -0.95);
+  part(rig, new THREE.PlaneGeometry(0.31, 0.08), 0x6a8aa0, 0.42, 0.5, -0.923);
 
   // Dangling toy under the mirror: a pendulum.
-  const toy = new THREE.Group(); toy.position.set(0.1, 0.45, -0.93); rig.add(toy);
+  const toy = new THREE.Group(); toy.position.set(0.52, 0.45, -0.93); rig.add(toy);
   part(toy, new THREE.BoxGeometry(0.004, 0.12, 0.004), 0xdddddd, 0, -0.06, 0);
   part(toy, new THREE.OctahedronGeometry(0.03), 0xff5599, 0, -0.14, 0);
 
@@ -105,7 +105,7 @@ export function createCockpit(camera) {
     if (gearCtx) gearTex = new THREE.CanvasTexture(cv);
     if (gearTex) gearTex.colorSpace = THREE.SRGBColorSpace;
   }
-  const gearRoot = new THREE.Group(); gearRoot.position.set(0, -0.3, -0.96); gearRoot.rotation.x = TILT; rig.add(gearRoot); dials.push(gearRoot);
+  const gearRoot = new THREE.Group(); gearRoot.position.set(0, -0.26, -0.96); gearRoot.rotation.x = TILT; rig.add(gearRoot); dials.push(gearRoot);
   if (gearTex) gearRoot.add(new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.05), new THREE.MeshBasicMaterial({ map: gearTex })));
   else part(gearRoot, new THREE.PlaneGeometry(0.05, 0.05), 0xffaa30);
 
@@ -167,11 +167,11 @@ export function createCockpit(camera) {
       spin.rotation.z = -st * 1.75;
 
       spd += (clamp(s01, 0, 1) - spd) * (1 - Math.exp(-14 * dt));
-      needles[0].rotation.z = 2.356 - spd * 4.712;
+      needles[0].rotation.z = Math.PI / 2 - spd * Math.PI;
       gear = Math.min(5, 1 + Math.floor(s01 * 5));
       const frac = clamp(s01 * 5 - (gear - 1), 0, 1);
       rpmS += (0.25 + 0.6 * frac + 0.12 * gas - rpmS) * (1 - Math.exp(-10 * dt));
-      needles[1].rotation.z = 2.356 - clamp(rpmS, 0, 1) * 4.712;
+      needles[1].rotation.z = Math.PI / 2 - clamp(rpmS, 0, 1) * Math.PI;
       if (gear !== gearShown) { gearShown = gear; drawGear(gear); }
 
       lampOn[0] = shake > 0.6 ? 1 : 0;

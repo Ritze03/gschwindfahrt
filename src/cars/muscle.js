@@ -28,10 +28,11 @@ export default {
       ...[0.14, 0.42, 0.7].flatMap((x) => sides((s) => box(0.24, 0.16, 0.08, { x: s * x, y: 0.82, z: 2.35, color: 0xd01010 }))),
       box(0.5, 0.14, 0.04, { y: 0.56, z: 2.37, color: white }),
       // racing stripes over bonnet, roof and boot
+      // 0x5a4b2d: best worst-case luminance contrast (1.68:1, the maximum possible) against all ten body colours
       ...sides((s) => merge([
-        box(0.24, 0.03, 1.6, { x: s * 0.32, y: 1.01, z: -1.3, color: white }),
-        box(0.24, 0.03, 0.9, { x: s * 0.32, y: 1.335, z: 0.4, color: white }),
-        box(0.24, 0.03, 0.9, { x: s * 0.32, y: 1.01, z: 1.9, color: white }),
+        box(0.24, 0.03, 1.6, { x: s * 0.32, y: 1.01, z: -1.3, color: 0x5a4b2d }),
+        box(0.24, 0.03, 0.9, { x: s * 0.32, y: 1.335, z: 0.4, color: 0x5a4b2d }),
+        box(0.24, 0.03, 0.9, { x: s * 0.32, y: 1.01, z: 1.9, color: 0x5a4b2d }),
       ])),
       // blower: base, chrome scoop, dark intake
       box(0.4, 0.16, 0.6, { y: 1.04, z: -1.25, color: dark }),
