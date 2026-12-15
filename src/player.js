@@ -1,4 +1,5 @@
 import { SAFE_TIME, HIT_SCALE, HALF_ROAD } from './config.js';
+import { UNDER } from './trucks.js';
 
 // Tuning
 const PULL = 1.05, TAPER = 7;         // accel = stats.accel * PULL * (1 - (v/top)^TAPER)
@@ -19,10 +20,10 @@ const STACK_V = 15 / 3.6, STACK_MAX = 5, STACK_TIME = 5;  // close-call boost: m
 const NEAR_SPEED = 0.95, WEAVE = 1.5;  // a close call counts at this share of top speed, after this much sideways travel since the last counted one
 const STACK_PULL = 25, STACK_EASE = 1.5, STACK_FALL = 15;  // m/s^2 to reach the raised top, easing zone m/s, fall back after the end m/s^2
 
-// Semi trailer, metres from the truck's centre towards its front (same as src/trucks.js:UNDER): only the cab is solid.
-const UNDER = { cab: [3.5, 8], posts: [-7.2, -5.2], postX: [1.06, 1.36] };
+// Semi trailer, u = metres from the truck's centre towards its front (src/trucks.js:UNDER): only the cab is solid,
+// the rear wheel sets (one range posts, at both sides postX) are soft. REAR is the trailer's rear end.
 const CAB_MID = (UNDER.cab[0] + UNDER.cab[1]) / 2, CAB_LEN = UNDER.cab[1] - UNDER.cab[0];
-const WHEEL_HALF = 0.6, WHEEL_X = (UNDER.postX[0] + UNDER.postX[1]) / 2, WHEEL_W = (UNDER.postX[1] - UNDER.postX[0]) / 2;
+const REAR = -UNDER.cab[1], WHEEL_X = (UNDER.postX[0] + UNDER.postX[1]) / 2, WHEEL_W = (UNDER.postX[1] - UNDER.postX[0]) / 2;
 const DRAFT_NEAR = 4, DRAFT_FULL = 20, DRAFT_FAR = 45, DRAFT_SIDE = 1.6, DRAFT_MIN_V = 20, DRAFT_UP = 2, DRAFT_DOWN = 1;  // slipstream window m, rise and fall per s
 const DRAFT_TOP = 0.1, DRAFT_PULL = 0.3, DRAFT_DRAG = 0.5;  // full draft: top speed, acceleration, less coasting drag
 
@@ -78,30 +79,37 @@ function bump(st, c, side, rel, reach, dx, reachX, dt, lim, power) {
 // Soft rear wheel sets of a semi: touching one only pushes the car out sideways.
 function wheels(st, c, dt, lim, pl, pw) {
   const u = (st.s - c.s - c.v * dt) * c.dir;
-  for (let i = 0; i < 2; i++) {
-    if (Math.abs(u - UNDER.posts[i]) >= pl + WHEEL_HALF) continue;
-    for (let sg = -1; sg <= 1; sg += 2) {
-      const wx = c.x + sg * WHEEL_X, o = pw + WHEEL_W - Math.abs(st.x - wx);
-      if (o <= 0) continue;
-      const away = st.x >= wx ? 1 : -1, vin = -st.vx * away;
-      if (st.bumpT <= 0) { st.bumpT = BUMP_REPEAT; emit('bump', c.id, -away, 0.2); }
-      st.x = clamp(st.x + away * Math.min(o, (BUMP_PUSH + Math.max(0, vin)) * dt), -lim, lim);
-      if (vin > 0) st.vx += vin * 1.2;
-    }
+  if (u + pl <= UNDER.posts[0] || u - pl >= UNDER.posts[1]) return;
+  for (let sg = -1; sg <= 1; sg += 2) {
+    const wx = c.x + sg * WHEEL_X, o = pw + WHEEL_W - Math.abs(st.x - wx);
+    if (o <= 0) continue;
+    const away = st.x >= wx ? 1 : -1, vin = -st.vx * away;
+    if (st.bumpT <= 0) { st.bumpT = BUMP_REPEAT; emit('bump', c.id, -away, 0.2); }
+    st.x = clamp(st.x + away * Math.min(o, (BUMP_PUSH + Math.max(0, vin)) * dt), -lim, lim);
+    if (vin > 0) st.vx += away * vin * 1.2;
   }
+}
+
+// A close call: counts as a boost stage at full speed after enough weaving, always emits 'near'.
+function nearCall(st, c, dx, t, top0) {
+  const gap = dx - (c.w + st.car.stats.width) / 2;
+  st.seen.set(c.id, t);
+  const count = st.v >= NEAR_SPEED * top0 && st.wd >= WEAVE;
+  if (count) { st.stacks = Math.min(STACK_MAX, st.stacks + 1); st.stackT = STACK_TIME; st.wx = st.x; st.wd = 0; }
+  emit('near', c.id, c.x >= st.x ? 1 : -1, clamp(1 - Math.max(gap, 0) / NEAR_GAP, 0, 1), count);
 }
 
 export function createPlayer(carDef) {
   const st = { s: 0, x: 0, v: 0, vx: 0, steer: 0, alive: true, safe: 0, dist: 0, ramLeft: 0,
     charge: 1, boost: 0, stacks: 0, stackT: 0, gone: new Map(), car: carDef,
-    seen: new Map(), ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0, draft: 0, wx: 0, wd: Infinity };
+    seen: new Map(), ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0, draft: 0, wx: 0, wd: Infinity, under: null };
   st.ramLeft = carDef.stats.ram;
   return st;
 }
 
 export function spawn(st, { s, x, v }) {
   Object.assign(st, { s, x, v, vx: 0, steer: 0, alive: true, safe: SAFE_TIME, dist: 0,
-    ramLeft: st.car.stats.ram, charge: 1, boost: 0, stacks: 0, stackT: 0, ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0, draft: 0, wx: 0, wd: Infinity });
+    ramLeft: st.car.stats.ram, charge: 1, boost: 0, stacks: 0, stackT: 0, ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0, draft: 0, wx: 0, wd: Infinity, under: null });
   st.gone.clear();
   st.seen.clear();
 }
@@ -208,12 +216,21 @@ export function step(st, input, dt, { road, traffic, t, peers }) {
     hits.length = 0;
     const list = traffic.near(st.s, t, 18, 22, hits);  // wide enough for a 16 m semi picked by its centre
     const pl = st.car.length / 2 * HIT_SCALE, pw = k.width / 2 * HIT_SCALE;
-    let touched = 0, big = false, lo = -Infinity, hi = Infinity, sc = null, scSide = 1;
+    let underOk = false, touched = 0, big = false, lo = -Infinity, hi = Infinity, sc = null, scSide = 1;
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
       if (st.gone.has(c.id)) continue;
       const dx = Math.abs(c.x - st.x);
       const s0c = c.s - sPrev, s1c = c.s + c.v * dt - st.s;
+      if (c.under) {            // remember being under the trailer; leaving sideways is the close call
+        if (st.under === c.id) underOk = true;
+        const u = -s1c * c.dir;
+        if (st.seen.has(c.id)) st.under = null;
+        else if (st.under === c.id) {
+          if (dx >= pw + c.w / 2) { st.under = null; nearCall(st, c, dx, t, top0); }
+          else if (u <= REAR) st.under = null;
+        } else if (dx < c.w / 2 && u > REAR && u < UNDER.cab[0]) { st.under = c.id; underOk = true; }
+      }
       let s0 = s0c, s1 = s1c, hl = c.l, hs = c.large ? 1 : HIT_SCALE;
       if (c.under) {            // only the cab is solid; the wheel sets are soft
         const o = c.dir * CAB_MID;
@@ -259,18 +276,10 @@ export function step(st, input, dt, { road, traffic, t, peers }) {
         continue;
       }
       // near miss: centres cross, sides almost touching but the hit boxes do not overlap
-      // (under a semi: its centre passing over you counts, the most daring pass)
-      if (s0c * s1c <= 0 && (c.under || dx >= wsum) && !st.seen.has(c.id)) {
-        const gap = dx - (c.w + k.width) / 2;
-        if (gap < NEAR_GAP) {
-          st.seen.set(c.id, t);
-          // a stage needs full speed and a lane change since the last counted one
-          const count = st.v >= NEAR_SPEED * top0 && st.wd >= WEAVE;
-          if (count) { st.stacks = Math.min(STACK_MAX, st.stacks + 1); st.stackT = STACK_TIME; st.wx = st.x; st.wd = 0; }
-          emit('near', c.id, c.x >= st.x ? 1 : -1, clamp(1 - Math.max(gap, 0) / NEAR_GAP, 0, 1), count);
-        }
-      }
+      // (a semi passed at its side; under it the close call comes when you leave sideways)
+      if (s0c * s1c <= 0 && dx >= wsum && !st.seen.has(c.id) && dx - (c.w + k.width) / 2 < NEAR_GAP) nearCall(st, c, dx, t, top0);
     }
+    if (st.under !== null && !underOk) st.under = null;
     // Squeezed between cars (or a car and the rail): scrape through if little width is missing,
     // else judge it as an end hit on the slowest car touched.
     if (touched > 0) {

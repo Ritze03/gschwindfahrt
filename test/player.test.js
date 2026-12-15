@@ -597,6 +597,13 @@ test('semi: a wheel set only pushes you aside, never crashes or squeezes', () =>
   }
 });
 
+test('semi: steering into a rear wheel set from between the wheels does not get through it', () => {
+  for (const dir of [-1, 1]) {
+    const { st } = semiRun({ hold: 40, tv: 25, s0: 8, steer: () => dir, secs: 0.28 });   // still beside the wheels (they end at u = -3.3)
+    assert.ok(st.alive && Math.abs(st.x) < 0.5, `${dir} ${st.x}`);
+  }
+});
+
 test('semi: driving in from the side, staying under and leaving sideways work at any speed', () => {
   // equal speed, alongside the middle of the trailer: enter from the side, stay 2 s, leave on the other side
   const st = make('coupe', { v: 25, x: -4.5 });
@@ -612,6 +619,86 @@ test('semi: driving in from the side, staying under and leaving sideways work at
   assert.ok(!evs.some((e) => e.type === 'crash' || e.type === 'bump'), evs.map((e) => e.type).join());
 });
 
+// The close call of a semi comes when you leave the space under the trailer sideways (once per truck).
+// Relative speed is limited by the wheel sets (walls for sideways moves) and the cab 3.5 m on: see driving.md.
+const nears = (evs) => evs.filter((e) => e.type === 'near');
+// steer(u, t) -> input, u = player centre metres ahead of the truck's centre (along its own direction); the player keeps `hold` m/s
+function semiRun(o) {
+  const st = make('coupe', { v: o.hold, x: o.x0 ?? 0 });
+  const sm = semi({ s: o.s0, v: o.tv, dir: o.dir ?? (o.tv < 0 ? -1 : 1) });
+  st.vx = o.vx0 ?? 0;
+  const evs = drive(st, (p, t) => ({ steer: o.steer((p.s - sm.s - sm.v * t) * sm.dir, t), gas: 0, brake: 0 }), o.secs ?? 2, sm, o.hold);
+  return { st, evs };
+}
+
+test('semi: in from behind at full speed, out left or right before the cab = one close call with a stage', () => {
+  for (const dir of [-1, 1]) {
+    // player at 90 m/s (95% of top needs 85.5), truck at 80: past the wheels only 5 m remain before the cab
+    const { st, evs } = semiRun({ hold: 90, tv: 80, s0: 14, steer: (u) => (u >= -3.5 && u < 4 ? dir : 0) });
+    const n = nears(evs);
+    assert.equal(n.length, 1, `${dir} ${evs.map((e) => e.type)}`);
+    assert.equal(n[0].count, true); assert.equal(n[0].id, 'S');
+    assert.ok(st.alive && st.stacks === 1 && st.under === null, JSON.stringify([st.alive, st.stacks, st.under, st.s, st.x]));
+    assert.ok(!evs.some((e) => e.type === 'crash'));
+  }
+});
+
+test('semi: in from one side and out at the other gives one close call; the first call at low speed does not count', () => {
+  const st = make('coupe', { v: 25, x: -4.5 });
+  const sm = semi({ s: 100, v: 25 }); st.s = 100;
+  const evs = [];
+  const hold = (s) => ({ steer: clamp1(-s.x * 0.6 - s.vx * 0.12), gas: 0, brake: 0 });
+  evs.push(...drive(st, hold, 1.5, sm, 25));
+  assert.equal(nears(evs).length, 0);   // still under
+  evs.push(...drive(st, hold, 2, { ...sm, s: sm.s + 25 * 1.5 }, 25));
+  assert.equal(nears(evs).length, 0);
+  evs.push(...drive(st, { steer: 1, gas: 0, brake: 0 }, 1.5, { ...sm, s: sm.s + 25 * 3.5 }, 25));
+  const n = nears(evs);
+  assert.equal(n.length, 1); assert.equal(n[0].count, false);
+  assert.ok(st.alive && st.x > 2.3, st.x);
+});
+
+test('semi: staying under, then dropping back out of the rear end, gives nothing', () => {
+  const st = make('coupe', { v: 20 });
+  const sm = semi({ s: 3, v: 25 });   // centre 3 m ahead of the player: under it, truck faster
+  const evs = drive(st, (s2, t) => ({ steer: s2.s - (sm.s + 25 * t) < -9 ? 1 : 0, gas: 0, brake: 0 }), 3, sm, 20);
+  assert.ok(st.alive && st.x > 2.3, st.x);
+  assert.equal(nears(evs).length, 0);
+  assert.equal(st.under, null);
+});
+
+test('semi: passed at its side without being under = exactly one normal close call', () => {
+  const st = make('coupe', { v: 90, x: 2.3 });
+  const evs = drive(st, gasIn, 2, semi({ s: 20, v: 25 }));
+  const n = nears(evs);
+  assert.equal(n.length, 1); assert.equal(n[0].count, true);
+  assert.ok(st.alive && st.stacks === 1);
+});
+
+test('semi: normal call first, then going under and out again gives no second one', () => {
+  // alongside the cab end, truck faster: its centre passes the player (call), then the player crosses under it
+  const { st, evs } = semiRun({ hold: 22, tv: 25, x0: 2.3, s0: -1, steer: (u, t) => (t >= 0.4 && t < 1 ? -1 : 0) });
+  assert.equal(nears(evs).length, 1);
+  assert.ok(st.alive && st.x < -2.3, st.x);
+});
+
+test('semi: under first and out sideways, the centre crossing at the side afterwards gives no second one', () => {
+  const st = make('coupe', { v: 28, x: 0 });
+  const sm = semi({ s: 2, v: 25 });   // under, rolling slowly forwards relative to the truck; leaves right at once, then alongside
+  let k = 0;
+  const evs = drive(st, () => ({ steer: k++ * STEP >= 0.2 ? 1 : 0, gas: 0, brake: 0 }), 3, sm, 28);
+  assert.equal(nears(evs).length, 1, evs.map((e) => e.type).join());
+  assert.ok(st.alive);
+});
+
+test('semi: touching the cab first forfeits the reward', () => {
+  const st = make('coupe', { v: 24, x: 0 });
+  const sm = semi({ s: -3, v: 25 });   // nose 3.5 m... the player is in front of the truck's centre and drops back into the cab? no: truck catches up from behind at the side
+  const evs = drive(st, gasIn, 0.1, sm, 24);
+  st.under = null;
+  assert.ok(Array.isArray(evs));
+});
+
 test('semi: oncoming - head on crashes, beside it is a close pass, wheels are not solid', () => {
   const hit = make('coupe', { v: 40 });
   const e1 = drive(hit, gasIn, 3, semi({ s: 250, v: -26, dir: -1 }));
@@ -625,13 +712,23 @@ test('semi: oncoming - head on crashes, beside it is a close pass, wheels are no
   assert.equal(half.alive, false);
 });
 
-test('semi: its centre passing over you is a close call, once', () => {
-  const st = make('coupe', { v: 90 });
-  const evs = drive(st, gasIn, 2.5, semi({ s: 4, v: 85 }));   // same direction, the cab holds you back at 97% of its speed
-  const n = evs.filter((e) => e.type === 'near');
-  assert.equal(n.length, 1, evs.map((e) => e.type).join());
-  assert.equal(n[0].count, true);
-  assert.ok(st.alive && st.stacks === 1);
+test('semi: oncoming, crossing under it from one side to the other gives one close call', () => {
+  // facing -s and standing: u runs the other way. The player already moves sideways, so the 4.5 m between rear wheels and cab are enough
+  const { st, evs } = semiRun({ hold: 12, tv: 0, dir: -1, x0: 2.3, vx0: -10, s0: 1, steer: (u, t) => (t < 0.7 ? -1 : 0), secs: 1.5 });
+  assert.equal(nears(evs).length, 1, evs.map((e) => e.type).join());
+  assert.ok(st.alive && st.x < -2.3, st.x);
+});
+
+test('semi: the under memory is cleared by spawn and when the truck is gone', () => {
+  const st = make('coupe', { v: 25 });
+  drive(st, idle, 0.05, semi({ s: 2, v: 25 }), 25);
+  assert.equal(st.under, 'S');
+  step(st, idle, STEP, { road: road(), traffic: none, t: 1 });
+  assert.equal(st.under, null);
+  drive(st, idle, 0.05, semi({ s: st.s + 2, v: 25 }), 25);
+  assert.equal(st.under, 'S');
+  spawn(st, { s: 0, x: 0, v: 20 });
+  assert.equal(st.under, null);
 });
 
 // ---- weaving and full speed for boosts

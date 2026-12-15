@@ -34,7 +34,7 @@ Integer-only, identical in every browser (Math.imul, shifts, xor; no Math.sin/po
 ## src/trucks.js
 
 `TRUCKS = [semi, boxtruck]` (traffic only, never selectable or networked): car-shaped definitions `{id, name, length, height, stats:{width:2.72}, parts(kit)}`; semi length 16 with `under: UNDER`, box truck length 8.5. `MODELS = [...CARS, ...TRUCKS]`: a traffic object's `car` indexes MODELS (0-9 are the cars, 10 semi, 11 box truck); peers and the car picker stay on CARS.
-- `UNDER = {cab:[3.5,8], posts:[-7.2,-5.2], postX:[1.06,1.36]}`: the solid parts of the semi, `u` metres from its centre towards its own front. The cab is solid over the full width, the posts are the rear wheel sets (|x| between postX). Everything else is open underneath (deck at 2.3 m or higher): cars enter from behind between the wheels or from the side and leave sideways before the cab.
+- `UNDER = {cab:[3.5,8], posts:[-7.2,-5.2], postX:[1.06,1.36]}` (`player.js` imports it, no copy): the solid parts of the semi, `u` metres from its centre towards its own front. The cab is solid over the full width. `posts` is ONE range, `u` -7.2 to -5.2: along it the rear wheel sets stand at both sides (|x| between postX). Everything else is open underneath (deck at 2.3 m or higher): cars enter from behind between the wheels or from the side and leave sideways before the cab. The trailer's rear end is `u` = -8.
 
 ## src/traffic.js
 
@@ -44,10 +44,11 @@ Integer-only, identical in every browser (Math.imul, shifts, xor; no Math.sin/po
 ## src/player.js
 
 Pure logic, no DOM or three.
-- `createPlayer(carDef)` -> state `{s,x,v,vx,steer,alive,safe (seconds left unhittable),dist,ramLeft,charge (0..1),boost (0..1),stacks (0..5),stackT (s left of the shared boost timer),load (0..1, smoothed brake),bumpT,gone:Map id->time removed,seen:Map id->time (cars already counted or touched),ramDist,railT,scrapeT,purgeT,car:carDef}`
+- `createPlayer(carDef)` -> state `{s,x,v,vx,steer,alive,safe (seconds left unhittable),dist,ramLeft,charge (0..1),boost (0..1),stacks (0..5),stackT (s left of the shared boost timer),load (0..1, smoothed brake),bumpT,draft (0..1, slipstream strength, for the HUD),under (id of the semi whose trailer the player is under, else null),wx and wd (weave: x at the last counted close call, largest sideways distance since),gone:Map id->time removed,seen:Map id->time (cars already counted or touched),ramDist,railT,scrapeT,purgeT,car:carDef}`
 - `spawn(state,{s,x,v})` resets for a new run with safe = SAFE_TIME, dist = 0, stacks = 0
-- `step(state,input,dt,{road,traffic,t})` -> array of events `{type:'crash'|'scrape'|'ram'|'flip'|'near'|'bump', id?, side?:-1|1, power?:0..1}`. `t` is the time at the **start** of the step. The array and the event objects are reused by the next call: consume them at once. `traffic.near()` results are pooled the same way: copy what you keep.
-- 'near' is a close call (see [../features/driving.md](../features/driving.md)); 'bump' is a graze that did not crash. Rules, limits and constants: the driving page.
+- `step(state,input,dt,{road,traffic,t,peers})` -> array of events `{type:'crash'|'scrape'|'ram'|'flip'|'near'|'bump', id?, side?:-1|1, power?:0..1, count?:boolean}`. `t` is the time at the **start** of the step. `peers` is the `net.peers()` array (living, non-stale ones give the slipstream), or an empty array in solo. The array and the event objects are reused by the next call: consume them at once. `traffic.near()` results are pooled the same way: copy what you keep.
+- 'near' is a close call (see [../features/driving.md](../features/driving.md)); `count` is true when it earned a boost stage (full speed and enough weaving), false when it only fires sound and rumble. 'bump' is a graze that did not crash. Rules, limits and constants: the driving page.
+- `state.draft` (0..1) is the slipstream strength behind a player ahead; it rises in 0.5 s and falls in 1 s.
 
 ## src/input.js
 
@@ -66,11 +67,13 @@ Pure logic, no DOM or three.
 
 ## src/cockpit.js
 
-`createCockpit(camera)` -> `{setCar(carDef, hex), update({steer, speed, speed01, gas, shake, dt}), setVisible(bool)}`
+`createCockpit(camera)` -> `{setCar(carDef, hex), update({steer, speed, speed01, gas, shake, dt}), setVisible(bool), setMirror(texture)}`. `setMirror(texture)` shows that texture (the rear view, drawn flipped so it reads as a mirror) on the mirror plane; `null` goes back to the plain mirror colour.
 
 ## src/effects.js
 
-`createEffects(renderer, scene, camera)` -> `{event(ev), update({speed01, boost, alive, safe, biome, steer, gas, brake, dt}), render(), resize(w,h)}`. Owns field of view, shake, speed lines, crash tumble and the final draw. `steer` and `gas` fall back to `cockpitState` (exported by `cockpit.js`, written by the cockpit each update); `brake` dips the view.
+`createEffects(renderer, scene, camera)` -> `{event(ev), update({speed01, boost, draft, alive, safe, biome, steer, gas, brake, dt}), render(), resize(w,h), setMirror(on), mirrorTexture, mirrorTarget}`. Owns field of view, shake, speed lines, crash tumble and the final draw. `steer` and `gas` fall back to `cockpitState` (exported by `cockpit.js`, written by the cockpit each update); `brake` dips the view; `draft` (0..1) adds speed lines and blur.
+- `event`: a 'near' event with `count` false animates nothing (no kick, no flash).
+- Rear-view mirror: a second camera looks backwards into a small render target (`mirrorTarget`, its texture is `mirrorTexture`, handed to `cockpit.setMirror`). `setMirror(on)` switches the drawing. `render()` draws the mirror first, every second frame while it is on, with everything attached to the camera (cockpit, speed lines, particles) hidden for that pass, then the main view.
 
 ## src/audio.js
 
@@ -92,13 +95,13 @@ Pure logic, no DOM or three.
 
 `createUI(root, {cars, colors, onStart, onMenu, onMute, onVolume, volume, muted})` -> `{showMenu(), showHud(), update({...}), toast(text)}`
 - `onStart({mode:'solo'|'room', room, name, car:index, color:index})`
-- `update({speedKmh, dist, best, alive, ramLeft, charge, boost, stacks, stackT, safe, status, room, ranking:[{name,color,dist,alive,me}]})`: `stacks` and `stackT` drive the close-call boost bar.
+- `update({speedKmh, dist, best, alive, ramLeft, charge, boost, stacks, stackT, draft, ahead, behind, safe, status, room, ranking:[{name,color,dist,alive,me,ds}]})`: `stacks` and `stackT` drive the close-call boost bar (the label shows +15 km/h per stack). `draft` (0..1) shows the slipstream badge above 0.15. `ahead` and `behind` are the nearest living, non-stale player within 300 m in front of / behind you as `{name, color, d}` (`d` metres, rounded to 5) or `null`, drawn as two chips. A ranking row's `ds` is that player's signed distance along the road to you (positive = ahead, rounded to 5 m) or `null` for yourself, dead or stale players.
 - `onVolume(0..1)` on the slider; `onMute()` toggles and returns the new muted state. `volume` and `muted` are the starting values. Menu and HUD each have a mute button and slider, kept in step.
 - The menu shows a 3D car preview; ui.js draws it with its own small renderer and kit.mesh.
 
 ## src/main.js
 
-Not a module with an API. Wires the rest and owns the loop. Solo start: speed 45 m/s in the freest lane (`pickLane`: the lane with the largest gap in traffic over the safe time, looking ahead). In a room the seed is `strSeed` of the lower-case room code. Test hook: `window.__game` exposes `{t, room, player, net, traffic, road, info, auto}`; setting `auto` to an input object replaces real input.
+Not a module with an API. Wires the rest and owns the loop. Solo start: speed 45 m/s (`SOLO_V`) in the freest of the three lanes going your way (`pickLane`: the lane with the largest gap in traffic around where you will be when the safe time ends); re-entering a room (and joining when far from the group) puts you 12 m behind the best-placed living player at their speed. Once per frame `net.peers()` is read and the same array feeds `step` (slipstream), the ranking and the chips. In a room the seed is `strSeed` of the lower-case room code. Test hook: `window.__game` exposes `{t, room, player, fx, net, traffic, road, info, auto}`; setting `auto` to an input object replaces real input.
 
 ## src/cars
 
