@@ -18,7 +18,7 @@ Traffic depends on time, so all clients need the same `time()`. Each peer pair m
 
 ## Prediction
 
-Each remote car (`Track`) is extrapolated from its last packet to the shared time (at most 1 s, sideways speed decaying). A correction is hidden by an error that fades in 0.15 s; over 60 m it snaps. A peer silent for 2.5 s is drawn faint and ignored for re-entry; after 8 s it is removed.
+Each remote car (`Track`) is extrapolated from its last packet to the shared time (at most 1 s, sideways speed decaying). A correction is hidden by an error that fades in 0.15 s; over 60 m it snaps. A peer silent for 2.5 s is drawn faint and ignored for re-entry; after 8 s it is only left out of the list `net.peers()` returns and comes back with its next packet (a hidden browser tab stops sending); it is removed only when Trystero reports that the user left.
 
 ## Re-entry and rejoin
 

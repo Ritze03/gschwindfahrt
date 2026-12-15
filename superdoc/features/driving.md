@@ -38,5 +38,5 @@ Each car has one (`stats` in [interfaces.md](../architecture/interfaces.md), tex
 
 ## Launched cars
 
-Rammed and flipped cars fly in `fleet.js:launchArc`, computed from the player's speed at the hit (`pv`): the flight starts ahead of the player and stays ahead.
-Why: launched cars must be visible. Computed from the car's own speed they would fall behind the player at once and vanish from the cockpit view.
+Rammed and flipped cars fly in `fleet.js:launchArc`, computed from the player's speed at the hit (`pv`): a flipped car (Wedge) starts at the player's nose, peaks about 10 m ahead, crosses over the roof after about 1.1 s (about 4.7 m up at 80 m/s) and lands about 20 m behind; a rammed car is thrown ahead and off to the side.
+Why: launched cars must be visible. Computed from the car's own speed they would fall behind the player at once and vanish from the cockpit view. The flipped car crosses high enough not to fall into the windscreen of the first-person camera.
