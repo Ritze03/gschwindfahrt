@@ -126,7 +126,7 @@ function nearestLiving(peers) {
   return bp;
 }
 
-let curT = 0;
+let curT = 0, hop = 0; // hop: seconds left of the camera bump after a flip
 function onEvent(ev) {
   fx.event(ev); audio.event(ev);
   switch (ev.type) {
@@ -135,11 +135,12 @@ function onEvent(ev) {
     case 'crash': input.rumble(1, 400); crashAt = performance.now() / 1000; crashS = player.s; saveBest(); break;
     case 'ram': case 'flip': {
       input.rumble(ev.type === 'ram' ? 0.7 : 0.8, 200);
+      if (ev.type === 'flip') hop = 0.35;
       // near() results are pooled: query again now and copy the fields we keep
       const cars = traffic.near(player.s, curT, 20, 20, nearBuf);
       for (let i = 0; i < cars.length; i++) {
         const c = cars[i];
-        if (c.id === ev.id) { knocked.push({ id: c.id, car: c.car, color: c.color, s: c.s, x: c.x, v: c.v, side: ev.side || 1, kind: ev.type, age: 0 }); break; }
+        if (c.id === ev.id) { knocked.push({ id: c.id, car: c.car, color: c.color, s: c.s, x: c.x, v: c.v, dir: c.dir, ps: player.s, pv: player.v, side: ev.side || 1, kind: ev.type, age: 0 }); break; }
       }
       break;
     }
@@ -193,7 +194,8 @@ function frame(nowMs) {
   const yaw = running
     ? p.heading - clamp(player.vx / Math.max(player.v, 1), -0.3, 0.3) * 0.5 + clamp(p.curve * 15, -0.12, 0.12)
     : p.heading;
-  camera.position.set(tmp.x, tmp.y + 1.2, tmp.z);
+  if (hop > 0) hop = Math.max(0, hop - dt);
+  camera.position.set(tmp.x, tmp.y + 1.2 + 0.25 * Math.sin(Math.PI * hop / 0.35), tmp.z);
   camera.rotation.set(p.pitch, yaw, 0, 'YXZ');
   world.update(s, t);
   org.x = Math.round(tmp.x); org.y = Math.round(tmp.y); org.z = Math.round(tmp.z);
@@ -203,7 +205,7 @@ function frame(nowMs) {
   if (running) {
     for (let i = knocked.length - 1; i >= 0; i--) {
       knocked[i].age += dt;
-      if (knocked[i].age > 2.5) { knocked[i] = knocked[knocked.length - 1]; knocked.pop(); }
+      if (knocked[i].age > 3) { knocked[i] = knocked[knocked.length - 1]; knocked.pop(); }
     }
     let n = 0;
     for (let i = 0; i < all.length; i++) if (!player.gone.has(all[i].id)) all[n++] = all[i];

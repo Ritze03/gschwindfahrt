@@ -104,18 +104,27 @@ test('ram uses up charges, costs speed, grants 0.3 s safety, refills per 2500 m'
   assert.equal(p.alive, false);
 });
 
-test('flip (Wedge): from behind only, no speed cost, boost, charge refills', () => {
+test('flip (Wedge): any direction, no speed cost, boost, recharges over 600 m', () => {
   const st = make('wedge', { v: 40 });
   const v0 = st.v;
   const ev = run(st, gasIn, 0.6, { road: road(), traffic: one({ s: 20, v: 0 }) });
   assert.equal(ev.filter((e) => e.type === 'flip').length, 1);
   assert.ok(st.alive && st.charge < 0.1 && st.boost > 0.3 && st.v >= v0);
+  // oncoming car is flipped too
   const w = make('wedge', { v: 40 });
-  run(w, gasIn, 1, { road: road(), traffic: one({ s: 20, v: -26, dir: -1 }) });
-  assert.equal(w.alive, false);
+  const ew = run(w, gasIn, 1, { road: road(), traffic: one({ s: 20, v: -26, dir: -1 }) });
+  assert.equal(ew.filter((e) => e.type === 'flip').length, 1);
+  assert.ok(w.alive);
+  // no charge: crash
+  const n = make('wedge', { v: 40 }); n.charge = 0.5;
+  run(n, gasIn, 1, { road: road(), traffic: one({ s: 20, v: -26, dir: -1 }) });
+  assert.equal(n.alive, false);
   st.safe = 0; st.v = 75;
-  run(st, gasIn, 1500 / 75 + 1, env, 5);
+  const s0 = st.s;
+  let t = 0;
+  while (st.charge < 1 && t < 30) { run(st, gasIn, 0.1, env, 5); t += 0.1; }
   assert.equal(st.charge, 1);
+  assert.ok(st.s - s0 > 570 && st.s - s0 < 640, st.s - s0);
 });
 
 test('rails: normal swerve from the next lane crashes, gentle contact scrapes', () => {

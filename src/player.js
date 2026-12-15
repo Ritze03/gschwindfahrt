@@ -7,7 +7,7 @@ const TAU = 0.1, FULL_STEER_V = 12;    // sideways response, speed where steerin
 const WIND = 0.25, WIND_CAP = 0.3;     // bend push: curve*v^2*WIND, at most WIND_CAP * stats.steer
 const CORNER_LOSS = 0.15, CORNER_FREE = 6;
 const RAIL_LIMIT = 0.6, RAIL_CRASH_V = 40, RAIL_DRAG = 8, RAIL_GRACE = 0.15;
-const NEAR_GAP = 0.7, RAM_SPEED = 0.85, RAM_REFILL = 2500, FLIP_REFILL = 1500, AFTER_HIT_SAFE = 0.3;
+const NEAR_GAP = 0.7, RAM_SPEED = 0.85, RAM_REFILL = 2500, FLIP_REFILL = 600, AFTER_HIT_SAFE = 0.3;
 const FORGET = 60;
 
 const EV = [];
@@ -131,7 +131,7 @@ export function step(st, input, dt, { road, traffic, t }) {
         if (k.ram > 0 && st.ramLeft > 0) {
           st.ramLeft--; st.gone.set(c.id, t); st.v *= RAM_SPEED; st.safe = AFTER_HIT_SAFE;
           emit('ram', c.id, side, clamp(closing / 130, 0, 1));
-        } else if (st.car.ability === 'flip' && st.charge >= 1 && c.dir === 1) {
+        } else if (st.car.ability === 'flip' && st.charge >= 1) {
           st.gone.set(c.id, t); st.charge = 0; st.boost = Math.min(1, st.boost + 0.5); st.safe = AFTER_HIT_SAFE;
           emit('flip', c.id, side, clamp(closing / 130, 0, 1));
         } else {

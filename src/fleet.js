@@ -16,6 +16,23 @@ function tagTexture(name) {
   return t;
 }
 
+// Launch flight of a hit car, from the player's speed pv at the hit (player assumed to hold it).
+// out.ds: metres along the road from the hit point (player at pv*a), out.h: height, out.dx: sideways per unit side,
+// out.tumble: radians of pitch (caller picks the sign), out.spin: yaw radians.
+export function launchArc(a, pv, kind, out) {
+  const flip = kind === 'flip';
+  const r0 = flip ? 0.3 * pv + 7 : 0.2 * pv + 5;   // speed ahead of the player at launch
+  const T = flip ? 1.5 : 1.1, b = (2.5 + r0 * T) / (T * T);
+  const g = flip ? 21 : 16, vy = g * T / 2;   // peak = g*T^2/8: about 5.9 m / 2.4 m
+  out.ds = pv * a + 2.5 + r0 * a - b * a * a;
+  out.h = Math.max(0, vy * a - 0.5 * g * a * a);
+  out.dx = (flip ? 2.5 : 9) * a;
+  out.tumble = flip ? 2 * Math.PI * Math.min(a / T, 1) : 0;
+  out.spin = flip ? 0 : Math.min(a, 1.8) * 7;
+  return out;
+}
+const arc = { ds: 0, h: 0, dx: 0, tumble: 0, spin: 0 };
+
 export function createFleet(scene, road) {
   const group = new THREE.Group(); scene.add(group);
   const paintMat = new THREE.MeshLambertMaterial({ flatShading: true });
@@ -89,14 +106,13 @@ export function createFleet(scene, road) {
           sway * 0.008 + a.curve * c.v * c.v * 0.0015 * (d ? -1 : 1), 0);
       }
       for (let i = 0; i < knocked.length; i++) {
-        const k = knocked[i], a = k.age, ta = Math.min(a, 1.8);
-        const s = k.s + k.v * a, a0 = road.at(s), d = k.v < 0;
-        const base = a0.heading + (d ? Math.PI : 0);
-        if (k.kind === 'flip') {
-          put(k.car, k.color, ox, oy, oz, s, k.x + k.side * 1.2 * a, base, -ta * 5 + (d ? -a0.pitch : a0.pitch), 0, Math.max(0, 9 * a - 4.5 * a * a));
-        } else {
-          put(k.car, k.color, ox, oy, oz, s, k.x + k.side * 7 * a, base + ta * 7, a0.pitch, k.side * ta * 1.5, Math.max(0, 7 * a - 4.5 * a * a));
-        }
+        const k = knocked[i], d = k.dir < 0;
+        launchArc(k.age, k.pv, k.kind, arc);
+        const s = k.ps + arc.ds, a0 = road.at(s);
+        const base = a0.heading + (d ? Math.PI : 0) + arc.spin;
+        // the end that met the ramp lifts: nose down for a car facing away, nose up for an oncoming one
+        const pitch = (d ? -a0.pitch : a0.pitch) - (d ? -1 : 1) * arc.tumble;
+        put(k.car, k.color, ox, oy, oz, s, k.x + k.side * arc.dx, base, pitch, k.kind === 'ram' ? k.side * Math.min(k.age, 1.2) * 1.5 : 0, arc.h);
       }
       for (const e of ent) {
         if (e.n === 0) { e.paint.count = 0; e.det.count = 0; continue; }

@@ -3,7 +3,7 @@ import kit from './kit.js';
 
 const ABILITY = {
   none: 'All-rounder', ram: n => `Rams ${n} car${n > 1 ? 's' : ''} before crashing`,
-  rail: 'Rides guard rails', flip: 'Flips a car, then recharges', grip: 'Keeps speed in bends',
+  rail: 'Rides guard rails', flip: 'Launches any car it hits, recharges in 600 m', grip: 'Keeps speed in bends',
 };
 const HEADLINES = [
   "That was a lorry's right of way.", 'The guard rail won that argument.', 'Parking skills: zero. Speed: plenty.',
