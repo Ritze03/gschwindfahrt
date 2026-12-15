@@ -1,7 +1,7 @@
 # gschwindfahrt
 
-- Purpose: not defined yet.
-- Stack: not chosen yet.
+- Purpose: a first-person arcade racer in the browser: weave through traffic, stack close-call boosts, play with friends in a room.
+- Stack: plain JavaScript ES modules, three.js, Trystero (peer to peer), Vite; tests with `node --test`.
 
 <!-- superdoc:start v4 -->
 ## Docs: read before you touch, update after you change
@@ -15,6 +15,10 @@ Reference docs — plain links, read the one relevant to your task on demand:
 - **[superdoc/architecture/overview.md](superdoc/architecture/overview.md)** — codebase
   navigation map (module map, data flow, "where to look for X"). **Start here to navigate
   the code.**
+- **[superdoc/features/driving.md](superdoc/features/driving.md)** — collisions, load,
+  close-call stacks, abilities.
+- **[superdoc/features/online.md](superdoc/features/online.md)** — rooms, shared clock,
+  limits.
 
 ## Always in context (force-loaded, mandatory)
 

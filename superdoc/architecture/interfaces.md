@@ -39,9 +39,10 @@ Integer-only, identical in every browser (Math.imul, shifts, xor; no Math.sin/po
 ## src/player.js
 
 Pure logic, no DOM or three.
-- `createPlayer(carDef)` -> state `{s,x,v,vx,steer,alive,safe (seconds left unhittable),dist,ramLeft,charge (0..1),boost (0..1),gone:Map id->time removed, car:carDef}`
-- `spawn(state,{s,x,v})` resets for a new run with safe = SAFE_TIME, dist = 0
-- `step(state,input,dt,{road,traffic,t})` -> array of events `{type:'crash'|'scrape'|'ram'|'flip'|'near', id?, side?:-1|1, power?:0..1}`
+- `createPlayer(carDef)` -> state `{s,x,v,vx,steer,alive,safe (seconds left unhittable),dist,ramLeft,charge (0..1),boost (0..1),stacks (0..5),stackT (s left of the shared boost timer),load (0..1, smoothed brake),bumpT,gone:Map id->time removed,seen:Map id->time (cars already counted or touched),ramDist,railT,scrapeT,purgeT,car:carDef}`
+- `spawn(state,{s,x,v})` resets for a new run with safe = SAFE_TIME, dist = 0, stacks = 0
+- `step(state,input,dt,{road,traffic,t})` -> array of events `{type:'crash'|'scrape'|'ram'|'flip'|'near'|'bump', id?, side?:-1|1, power?:0..1}`. `t` is the time at the **start** of the step. The array and the event objects are reused by the next call: consume them at once. `traffic.near()` results are pooled the same way: copy what you keep.
+- 'near' is a close call (see [../features/driving.md](../features/driving.md)); 'bump' is a graze that did not crash. Rules, limits and constants: the driving page.
 
 ## src/input.js
 
@@ -49,11 +50,14 @@ Pure logic, no DOM or three.
 
 ## src/world.js
 
-`createWorld(scene, road)` -> `{update(s, time), dispose()}`. Road surface, lane marks, rails, scenery, sky, light, fog, by biome. Mesh vertices stay local to their chunk and the chunk object gets the big offset, so far distances stay precise.
+`createWorld(scene, road)` -> `{update(s, time), dispose()}`. Road surface, lane marks, rails, scenery, sky, light, fog, by biome. It owns `scene.fog` and `scene.background`, and seeds its scenery from `road.seed`, so a room sees the same world. Fog ends at 680 m (traffic ends at 700 m, so cars are fully fogged before they appear). Ground beside the road reaches at most 0.8/|curve| into the inside of a bend (`world.js:groundReach`). Mesh vertices stay local to their chunk and the chunk object gets the big offset, so far distances stay precise.
 
 ## src/fleet.js
 
 `createFleet(scene, road)` -> `{update({traffic:[...near() results minus gone], knocked:[...], peers:[...], origin:{x,y,z}, dt}), dispose()}`. Draws traffic with InstancedMesh and other players with name tags; instance matrices are relative to a group placed at `origin`.
+- knocked item `{id, car, color, s, x, v, dir, ps, pv, side, kind:'ram'|'flip', age}`: the hit car's fields, the player's `s` and `v` at the hit (`ps`, `pv`), the side it is thrown to and seconds since the hit. main.js copies it from `traffic.near()` on the event and drops it after 3 s.
+- `launchArc(age, pv, kind, out)` is exported: the flight of a knocked car from the player's speed at the hit (see the driving page).
+- Lights glow through `glow(material)`, which patches `onBeforeCompile`. `Material.clone` drops that hook, so every material that needs it goes through `glow`, never a clone.
 
 ## src/cockpit.js
 
@@ -61,28 +65,35 @@ Pure logic, no DOM or three.
 
 ## src/effects.js
 
-`createEffects(renderer, scene, camera)` -> `{event(ev), update({speed01, boost, alive, safe, biome, dt}), render(), resize(w,h)}`. Owns field of view, shake, speed lines, crash tumble and the final draw.
+`createEffects(renderer, scene, camera)` -> `{event(ev), update({speed01, boost, alive, safe, biome, steer, gas, brake, dt}), render(), resize(w,h)}`. Owns field of view, shake, speed lines, crash tumble and the final draw. `steer` and `gas` fall back to `cockpitState` (exported by `cockpit.js`, written by the cockpit each update); `brake` dips the view.
 
 ## src/audio.js
 
-`createAudio()` -> `{resume(), update({speed01, gas, boost, alive, dt}), event(ev), setMuted(bool), muted}`
+`createAudio()` -> `{resume(), update({speed01, gas, boost, alive, menu, dt}), event(ev), setMuted(bool), muted, setVolume(0..1), volume}`. `menu: true` plays the quiet menu music. Volume (default 0.8) and mute persist in local storage; raising volume above 0 unmutes.
 
 ## src/net.js
 
-`createNet({room, name, car, color})` -> `{time(), send({s,x,v,vx,alive,dist}), peers(), status, onchange, leave()}`
-- `time()` shared seconds since room start
-- `send` is called every frame; it limits itself to NET_HZ
-- `peers()` -> `[{id,name,car,color,s,x,v,alive,dist,ping,stale}]` already predicted to time()
+`createNet({room, name, car, color}, {joinRoom, now}={})` -> `{time(), send({s,x,v,vx,alive,dist}), peers(), status, onchange, jumps, synced, unreachable, leave()}`. The second argument exists for tests (inject a fake `joinRoom` and clock). Rules and reasons: [../features/online.md](../features/online.md).
+- `time()` shared seconds since room start. The clock slews towards the best estimate, only jumps forward, and the older room clock wins.
+- `jumps` counts forward jumps; `synced` is true after the first clock answer; `unreachable` is true when connection errors came up and no player is connected.
+- `send` is called every frame; it limits itself to NET_HZ and sends at once when `alive` changes.
+- `peers()` -> `[{id,name,car,color,s,x,v,alive,dist,ping,stale}]` already predicted to time(); the array and objects are reused.
 - `status` -> 'connecting'|'alone'|'connected'|'failed'
 - `leave()` -> Promise
+- Packet (`decodeLoc`): 56 bytes, 7 float64 `sent,s,x,v,vx,alive,dist`. Accepted: finite numbers, alive exactly 0 or 1, -1000 < s < 3e6, 0 <= v <= 200, |vx| <= 50, |x| <= 50, 0 <= dist <= 1e9. Anything else is dropped. Greeting (`cleanHi`): name stripped of control characters and `<>`, 16 characters at most; car and color clamped to 0..9.
 - trystero is loaded with a dynamic import inside createNet, so tests can import the file in Node.
 
 ## src/ui.js
 
-`createUI(root, {cars, colors, onStart, onMenu, onMute})` -> `{showMenu(), showHud(), update({...}), toast(text)}`
+`createUI(root, {cars, colors, onStart, onMenu, onMute, onVolume, volume, muted})` -> `{showMenu(), showHud(), update({...}), toast(text)}`
 - `onStart({mode:'solo'|'room', room, name, car:index, color:index})`
-- `update({speedKmh, dist, best, alive, ramLeft, charge, boost, safe, status, room, ranking:[{name,color,dist,alive,me}]})`
+- `update({speedKmh, dist, best, alive, ramLeft, charge, boost, stacks, stackT, safe, status, room, ranking:[{name,color,dist,alive,me}]})`: `stacks` and `stackT` drive the close-call boost bar.
+- `onVolume(0..1)` on the slider; `onMute()` toggles and returns the new muted state. `volume` and `muted` are the starting values. Menu and HUD each have a mute button and slider, kept in step.
 - The menu shows a 3D car preview; ui.js draws it with its own small renderer and kit.mesh.
+
+## src/main.js
+
+Not a module with an API. Wires the rest and owns the loop. Solo start: speed 45 m/s in the freest lane (`pickLane`: the lane with the largest gap in traffic over the safe time, looking ahead). In a room the seed is `strSeed` of the lower-case room code. Test hook: `window.__game` exposes `{t, room, player, net, traffic, road, info, auto}`; setting `auto` to an input object replaces real input.
 
 ## src/cars
 

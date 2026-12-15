@@ -15,3 +15,9 @@ the page; don't grow the entry. When you amend an entry, trim it to this form in
 appending. This file stays in context for the whole session.
 
 ## Terms
+
+**Close call** — passing a car without touching it (gap under 0.7 m); gives a stack. See [driving](../features/driving.md).
+
+**Stack** — one +30 km/h step of the close-call boost, up to 5, sharing one 5 s timer. See [driving](../features/driving.md).
+
+**Graze** — a contact below the crash limit: you lose a little speed and are pushed out. See [driving](../features/driving.md).
