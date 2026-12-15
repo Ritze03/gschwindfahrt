@@ -9,7 +9,8 @@ const CORNER_LOSS = 0.15, CORNER_FREE = 6;
 const RAIL_LIMIT = 0.6, RAIL_CRASH_V = 40, RAIL_DRAG = 8, RAIL_GRACE = 0.15;
 const NEAR_GAP = 0.7, RAM_SPEED = 0.85, RAM_REFILL = 2500, FLIP_REFILL = 600, AFTER_HIT_SAFE = 0.3;
 const FORGET = 60;
-const CRASH_RATIO = 1.2;               // only hits above this multiple of the car's speed hurt
+const CRASH_RATIO = 1.2, CORNER_FULL = 0.5, SIDE_CRASH = 7;  // end hit: limit (ratio-1)*|car v|, full force at half-width overlap; side hit limit m/s
+const GRAZE_MIN = 0.02, GRAZE_MAX = 0.18, GRAZE_ONCOMING = 1.4;  // speed lost: min + max*(impact/limit)
 const BUMP_PUSH = 12, BUMP_REPEAT = 0.33, BUMP_FOLLOW = 0.97;  // push-out m/s, event gap s, speed behind a car
 const LOAD_TAU = 0.12, LOAD_SPEED = 0.35, LOAD_TAU_CUT = 0.35, LOAD_WIND_CUT = 0.6;  // braking helps steering
 
@@ -24,12 +25,12 @@ function emit(type, id, side, power) {
 }
 const hits = [];
 
-// Soft contact with a car that is not much slower than us: resolve along the smaller overlap.
-function bump(st, c, side, rel, reach, dx, reachX, dt, lim) {
+// Graze: resolve along the smaller overlap, never through the car. Returns true while touching.
+function bump(st, c, side, rel, reach, dx, reachX, dt, lim, power) {
   const oS = reach - Math.abs(rel), oX = reachX - dx;
-  if (oS <= 0 || oX <= 0) return;
+  if (oS <= 0 || oX <= 0) return false;
   const closing = st.v - c.v;
-  if (st.bumpT <= 0) { st.bumpT = BUMP_REPEAT; emit('bump', c.id, side, clamp(Math.abs(closing) / 15, 0.05, 1)); }
+  if (st.bumpT <= 0) { st.bumpT = BUMP_REPEAT; emit('bump', c.id, side, clamp(power, 0.05, 1)); }
   if (oX < oS) {
     const vin = st.vx * side;
     const m = Math.min(oX, (BUMP_PUSH + Math.max(0, vin)) * dt);
@@ -37,12 +38,13 @@ function bump(st, c, side, rel, reach, dx, reachX, dt, lim) {
     if (Math.abs(nx) <= lim) {
       st.x = nx;
       if (vin > 0) st.vx -= vin * 1.2;
-      return;
+      return true;
     }
   }
   const m = Math.min(oS, (BUMP_PUSH + Math.abs(closing)) * dt);
   if (rel >= 0) { st.s -= m; st.dist -= m; st.v = Math.min(st.v, c.v * BUMP_FOLLOW); }
   else { st.s += m; st.dist += m; st.v = Math.max(st.v, c.v); }
+  return true;
 }
 
 export function createPlayer(carDef) {
@@ -64,7 +66,7 @@ export function spawn(st, { s, x, v }) {
 export function step(st, input, dt, { road, traffic, t }) {
   EV.length = 0;
   const k = st.car.stats;
-  const sPrev = st.s, distPrev = st.dist;
+  const sPrev = st.s, xPrev = st.x, distPrev = st.dist;
 
   if (!st.alive) {
     st.v = Math.max(0, st.v - 25 * dt);
@@ -147,17 +149,38 @@ export function step(st, input, dt, { road, traffic, t }) {
     hits.length = 0;
     const list = traffic.near(st.s, t, 10, 14, hits);
     const pl = st.car.length / 2 * HIT_SCALE, pw = k.width / 2 * HIT_SCALE;
+    let touched = 0, slow = Infinity;
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
       if (st.gone.has(c.id)) continue;
       const s0 = c.s - sPrev, s1 = c.s + c.v * dt - st.s;
       const dx = Math.abs(c.x - st.x);
-      const reach = pl + c.l / 2 * HIT_SCALE;
-      if (st.safe <= 0 && dx < pw + c.w / 2 * HIT_SCALE && Math.min(s0, s1) < reach && Math.max(s0, s1) > -reach) {
+      const reach = pl + c.l / 2 * HIT_SCALE, wsum = pw + c.w / 2 * HIT_SCALE;
+      if (st.safe <= 0 && dx < wsum && Math.min(s0, s1) < reach && Math.max(s0, s1) > -reach) {
         const side = c.x >= st.x ? 1 : -1;
         const closing = st.v - c.v;
-        if (c.dir !== -1 && st.v <= c.v * CRASH_RATIO) {
-          bump(st, c, side, s1, reach, dx, pw + c.w / 2 * HIT_SCALE, dt, lim);
+        const dx0 = Math.abs(c.x - xPrev);
+        const onS = Math.abs(s0) < reach, onX = dx0 < wsum;
+        let crash = false, power = 0.05;
+        if (!(onS && onX)) {        // fresh contact: which axis was entered last decides
+          let sideHit = onS;
+          if (!onS && !onX) {
+            const fS = (Math.abs(s0) - reach) / Math.max(Math.abs(s0 - s1), 1e-6);
+            const fX = (dx0 - wsum) / Math.max(dx0 - dx, 1e-6);
+            sideHit = fX > fS;
+          }
+          let impact, limit;
+          if (sideHit) { impact = Math.max(0, st.vx * side); limit = SIDE_CRASH; }
+          else {
+            const q = Math.min(1, (wsum - dx) / (Math.min(k.width, c.w) * HIT_SCALE) / CORNER_FULL);
+            impact = Math.max(0, closing) * q * q; limit = (CRASH_RATIO - 1) * Math.abs(c.v);
+          }
+          crash = impact > limit;
+          power = impact / limit;
+          if (!crash) st.v *= 1 - (GRAZE_MIN + GRAZE_MAX * clamp(power, 0, 1)) * (c.dir === -1 ? GRAZE_ONCOMING : 1);
+        }
+        if (!crash) {
+          if (bump(st, c, side, s1, reach, dx, wsum, dt, lim, power)) { touched++; slow = Math.min(slow, c.v); }
           st.dist = Math.max(distPrev, st.dist);
           st.seen.set(c.id, t);
           continue;
@@ -185,6 +208,8 @@ export function step(st, input, dt, { road, traffic, t }) {
         }
       }
     }
+    // squeezed between cars with no room: match the slower one instead of crashing
+    if (touched > 1 && st.v > slow * BUMP_FOLLOW) st.v = slow * BUMP_FOLLOW;
   }
 
   // Forget old ids

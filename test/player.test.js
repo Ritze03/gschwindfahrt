@@ -320,3 +320,54 @@ test('random inputs for 60 s keep every state value finite', () => {
     for (const k of ['s', 'x', 'v', 'vx', 'dist', 'load', 'boost', 'steer']) assert.ok(Number.isFinite(st[k]), k);
   }
 });
+
+// impact model: a graze or scrape below the limit, a crash above it
+const cars = (list) => ({ near: (s, t) => list.map((c, i) => ({ id: 'k' + i, lane: 2, dir: c.v < 0 ? -1 : 1, w: 1.8, l: 4.2, ...c, s: c.s + c.v * t })) });
+function watch(st, input, secs, traffic) {
+  const n = Math.round(secs / STEP); let through = false;
+  for (let i = 0; i < n && st.alive; i++) {
+    step(st, input, STEP, { road: road(), traffic, t: i * STEP });
+    for (const c of traffic.near(st.s, i * STEP)) if (Math.abs(c.x - st.x) < 0.6 && Math.abs(c.s - st.s) < 1.2) through = true;
+  }
+  return through;
+}
+
+test('squeezing between two cars 0.2 m too narrow at 80 m/s survives and slows', () => {
+  const st = make('coupe', { v: 80 });
+  const tr = cars([{ s: 60, x: -1.52, v: 25 }, { s: 60, x: 1.52, v: 25 }]);
+  const through = watch(st, idle, 1.5, tr);
+  assert.ok(st.alive && !through && st.v < 80 * 0.9 && st.v > 20, `v ${st.v}`);
+  assert.ok(st.x > -0.3 && st.x < 0.3);
+});
+
+test('corner clip: 0.3 m at +35 m/s is a graze, 1 m overlap crashes', () => {
+  const clip = (ov) => {
+    const st = make('coupe', { v: 58 });
+    const ev = run(st, idle, 1, { road: road(), traffic: cars([{ s: 25, x: 1.62 - ov, v: 25 }]) });
+    return { st, ev };
+  };
+  const a = clip(0.3);
+  assert.ok(a.st.alive && a.ev.some((e) => e.type === 'bump') && a.st.v < 58);
+  assert.ok(clip(1).st.alive === false);
+});
+
+test('side: full-lock slam crashes, gentle drift scrapes, whatever the speed', () => {
+  const side = (steer, gas) => {
+    const st = make('coupe', { v: 25, x: -3.5 });
+    const ev = run(st, { steer, gas, brake: 0 }, 1.5, { road: road(), traffic: cars([{ s: 0, x: 0, v: 25 }]) });
+    return { st, ev };
+  };
+  assert.equal(side(1, 0).st.alive, false);
+  const d = side(0.3, 0);
+  assert.ok(d.st.alive && d.ev.some((e) => e.type === 'bump'));
+});
+
+test('oncoming: square hit crashes, corner touch only grazes', () => {
+  const hit = (x) => {
+    const st = make('coupe', { v: 40 });
+    run(st, idle, 2, { road: road(), traffic: cars([{ s: 80, x, v: -26 }]) });
+    return st;
+  };
+  assert.equal(hit(0).alive, false);
+  assert.ok(hit(1.52).alive);
+});
