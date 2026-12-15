@@ -1,8 +1,8 @@
 import { SAFE_TIME, HIT_SCALE, HALF_ROAD } from './config.js';
 
 // Tuning
-const PULL = 0.8, TAPER = 3;          // accel = stats.accel * PULL * (1 - (v/top)^TAPER)
-const BRAKE = 40, COAST = 1.5, DRAG = 0.0002;
+const PULL = 1.05, TAPER = 7;         // accel = stats.accel * PULL * (1 - (v/top)^TAPER)
+const BRAKE = 55, COAST = 1.5, DRAG = 0.0002;
 const TAU = 0.1, FULL_STEER_V = 12;    // sideways response, speed where steering is complete
 const WIND = 0.25, WIND_CAP = 0.3;     // bend push: curve*v^2*WIND, at most WIND_CAP * stats.steer
 const CORNER_LOSS = 0.15, CORNER_FREE = 6;
@@ -10,21 +10,29 @@ const RAIL_LIMIT = 0.6, RAIL_CRASH_V = 40, RAIL_DRAG = 8, RAIL_GRACE = 0.15;
 const NEAR_GAP = 0.7, RAM_SPEED = 0.85, RAM_REFILL = 2500, FLIP_REFILL = 600, AFTER_HIT_SAFE = 0.3;
 const FORGET = 60;
 const CRASH_RATIO = 1.2, CORNER_FULL = 0.5, SIDE_CRASH = 7;  // end hit: limit (ratio-1)*|car v|, full force at half-width overlap; side hit limit m/s
-const SQUEEZE_OK = 0.5, SQUEEZE_DRAG = 25;  // missing width we scrape through, m/s^2 lost per contact
+const SQUEEZE_OK = 0.5, SQUEEZE_BIG = 0.005, SQUEEZE_DRAG = 25;  // missing width we scrape through (a few mm of rounding next to a large vehicle), m/s^2 lost per contact
 const GRAZE_MIN = 0.02, GRAZE_MAX = 0.18, GRAZE_ONCOMING = 1.3;  // speed lost: min + max*(impact/limit)
 const BUMP_PUSH = 12, BUMP_REPEAT = 0.33, BUMP_FOLLOW = 0.97;  // push-out m/s, event gap s, speed behind a car
 const LOAD_TAU = 0.12, LOAD_SPEED = 0.35, LOAD_TAU_CUT = 0.35, LOAD_WIND_CUT = 0.6;  // braking helps steering
 
-const STACK_V = 30 / 3.6, STACK_MAX = 5, STACK_TIME = 5;  // close-call boost: m/s per stack, max stacks, seconds (one shared timer)
+const STACK_V = 15 / 3.6, STACK_MAX = 5, STACK_TIME = 5;  // close-call boost: m/s per stack, max stacks, seconds (one shared timer)
+const NEAR_SPEED = 0.95, WEAVE = 1.5;  // a close call counts at this share of top speed, after this much sideways travel since the last counted one
 const STACK_PULL = 25, STACK_EASE = 1.5, STACK_FALL = 15;  // m/s^2 to reach the raised top, easing zone m/s, fall back after the end m/s^2
 
+// Semi trailer, metres from the truck's centre towards its front (same as src/trucks.js:UNDER): only the cab is solid.
+const UNDER = { cab: [3.5, 8], posts: [-7.2, -5.2], postX: [1.06, 1.36] };
+const CAB_MID = (UNDER.cab[0] + UNDER.cab[1]) / 2, CAB_LEN = UNDER.cab[1] - UNDER.cab[0];
+const WHEEL_HALF = 0.6, WHEEL_X = (UNDER.postX[0] + UNDER.postX[1]) / 2, WHEEL_W = (UNDER.postX[1] - UNDER.postX[0]) / 2;
+const DRAFT_NEAR = 4, DRAFT_FULL = 20, DRAFT_FAR = 45, DRAFT_SIDE = 1.6, DRAFT_MIN_V = 20, DRAFT_UP = 2, DRAFT_DOWN = 1;  // slipstream window m, rise and fall per s
+const DRAFT_TOP = 0.1, DRAFT_PULL = 0.3, DRAFT_DRAG = 0.5;  // full draft: top speed, acceleration, less coasting drag
+
 const EV = [];
-const POOL = Array.from({ length: 16 }, () => ({ type: '', id: undefined, side: 0, power: 0 }));
+const POOL = Array.from({ length: 16 }, () => ({ type: '', id: undefined, side: 0, power: 0, count: false }));
 let poolI = 0;
 const clamp = (a, lo, hi) => (a < lo ? lo : a > hi ? hi : a);
-function emit(type, id, side, power) {
+function emit(type, id, side, power, count = false) {
   const e = POOL[poolI++ & 15];
-  e.type = type; e.id = id; e.side = side; e.power = power;
+  e.type = type; e.id = id; e.side = side; e.power = power; e.count = count;
   EV.push(e);
 }
 const hits = [];
@@ -67,28 +75,45 @@ function bump(st, c, side, rel, reach, dx, reachX, dt, lim, power) {
   return true;
 }
 
+// Soft rear wheel sets of a semi: touching one only pushes the car out sideways.
+function wheels(st, c, dt, lim, pl, pw) {
+  const u = (st.s - c.s - c.v * dt) * c.dir;
+  for (let i = 0; i < 2; i++) {
+    if (Math.abs(u - UNDER.posts[i]) >= pl + WHEEL_HALF) continue;
+    for (let sg = -1; sg <= 1; sg += 2) {
+      const wx = c.x + sg * WHEEL_X, o = pw + WHEEL_W - Math.abs(st.x - wx);
+      if (o <= 0) continue;
+      const away = st.x >= wx ? 1 : -1, vin = -st.vx * away;
+      if (st.bumpT <= 0) { st.bumpT = BUMP_REPEAT; emit('bump', c.id, -away, 0.2); }
+      st.x = clamp(st.x + away * Math.min(o, (BUMP_PUSH + Math.max(0, vin)) * dt), -lim, lim);
+      if (vin > 0) st.vx += vin * 1.2;
+    }
+  }
+}
+
 export function createPlayer(carDef) {
   const st = { s: 0, x: 0, v: 0, vx: 0, steer: 0, alive: true, safe: 0, dist: 0, ramLeft: 0,
     charge: 1, boost: 0, stacks: 0, stackT: 0, gone: new Map(), car: carDef,
-    seen: new Map(), ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0 };
+    seen: new Map(), ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0, draft: 0, wx: 0, wd: Infinity };
   st.ramLeft = carDef.stats.ram;
   return st;
 }
 
 export function spawn(st, { s, x, v }) {
   Object.assign(st, { s, x, v, vx: 0, steer: 0, alive: true, safe: SAFE_TIME, dist: 0,
-    ramLeft: st.car.stats.ram, charge: 1, boost: 0, stacks: 0, stackT: 0, ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0 });
+    ramLeft: st.car.stats.ram, charge: 1, boost: 0, stacks: 0, stackT: 0, ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0, draft: 0, wx: 0, wd: Infinity });
   st.gone.clear();
   st.seen.clear();
 }
 
 // The returned array and its event objects are reused: consume events immediately.
-export function step(st, input, dt, { road, traffic, t }) {
+export function step(st, input, dt, { road, traffic, t, peers }) {
   EV.length = 0;
   const k = st.car.stats;
   const sPrev = st.s, xPrev = st.x, distPrev = st.dist;
 
   if (!st.alive) {
+    st.draft = Math.max(0, st.draft - dt * DRAFT_DOWN);
     st.v = Math.max(0, st.v - 25 * dt);
     st.vx *= Math.max(0, 1 - 4 * dt);
     st.steer *= Math.max(0, 1 - 6 * dt);
@@ -106,14 +131,22 @@ export function step(st, input, dt, { road, traffic, t }) {
   // Speed
   st.boost = Math.max(0, st.boost - dt / 3);
   if (st.stackT > 0 && (st.stackT -= dt) <= 0) { st.stackT = 0; st.stacks = 0; }
+  let want = 0;
+  if (peers) for (let i = 0; i < peers.length; i++) {
+    const p = peers[i], ds = p.s - st.s, ax = Math.abs(p.x - st.x);
+    if (!p.alive || p.stale || p.v <= DRAFT_MIN_V || ds < DRAFT_NEAR || ds > DRAFT_FAR || ax > DRAFT_SIDE) continue;
+    const f = (ds <= DRAFT_FULL ? 1 : (DRAFT_FAR - ds) / (DRAFT_FAR - DRAFT_FULL)) * Math.min(1, (DRAFT_SIDE - ax) / 0.6);
+    if (f > want) want = f;
+  }
+  st.draft += clamp(want - st.draft, -dt * DRAFT_DOWN, dt * DRAFT_UP);
   const top0 = k.top * (1 + 0.08 * st.boost);
-  const top = top0 + STACK_V * st.stacks;
+  const top = top0 * (1 + DRAFT_TOP * st.draft) + STACK_V * st.stacks;
   const ratio = st.v / top;
-  let a = k.accel * (1 + 0.3 * st.boost) * PULL * (1 - ratio ** TAPER);
+  let a = k.accel * (1 + 0.3 * st.boost + DRAFT_PULL * st.draft) * PULL * (1 - ratio ** TAPER);
   if (a < -8) a = -8;
   if (st.stacks > 0 && gas > 0 && brake === 0 && st.v < top) a = Math.max(a, STACK_PULL * gas * Math.min(1, (top - st.v) / STACK_EASE));
   else if (st.v > top) a = Math.min(a, -STACK_FALL * Math.min(1, (st.v - top) / STACK_EASE));
-  a = a * gas - (1 - gas) * (COAST + DRAG * st.v * st.v) - BRAKE * brake;
+  a = a * gas - (1 - gas) * (COAST + DRAG * st.v * st.v * (1 - DRAFT_DRAG * st.draft)) - BRAKE * brake;
   // bend speed loss
   const vc = Math.min(st.v, top0), lat = Math.abs(r.curve) * vc * vc;  // boost speed does not add bend loss
   if (k.grip <= 1 && lat > CORNER_FREE) a -= CORNER_LOSS * (lat - CORNER_FREE);
@@ -132,6 +165,8 @@ export function step(st, input, dt, { road, traffic, t }) {
   st.vx += (target - st.vx) * (dt / (tau + dt));
   st.steer += (clamp(input.steer, -1, 1) - st.steer) * Math.min(1, dt / 0.06);
   st.x += st.vx * dt;
+  const wd = Math.abs(st.x - st.wx);
+  if (wd > st.wd) st.wd = wd;
   const ds = st.v * dt;
   st.s += ds; st.dist += ds;
 
@@ -171,15 +206,21 @@ export function step(st, input, dt, { road, traffic, t }) {
   // Traffic
   if (traffic) {
     hits.length = 0;
-    const list = traffic.near(st.s, t, 10, 14, hits);
+    const list = traffic.near(st.s, t, 18, 22, hits);  // wide enough for a 16 m semi picked by its centre
     const pl = st.car.length / 2 * HIT_SCALE, pw = k.width / 2 * HIT_SCALE;
-    let touched = 0, lo = -Infinity, hi = Infinity, sc = null, scSide = 1;
+    let touched = 0, big = false, lo = -Infinity, hi = Infinity, sc = null, scSide = 1;
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
       if (st.gone.has(c.id)) continue;
-      const s0 = c.s - sPrev, s1 = c.s + c.v * dt - st.s;
       const dx = Math.abs(c.x - st.x);
-      const reach = pl + c.l / 2 * HIT_SCALE, wsum = pw + c.w / 2 * HIT_SCALE;
+      const s0c = c.s - sPrev, s1c = c.s + c.v * dt - st.s;
+      let s0 = s0c, s1 = s1c, hl = c.l, hs = c.large ? 1 : HIT_SCALE;
+      if (c.under) {            // only the cab is solid; the wheel sets are soft
+        const o = c.dir * CAB_MID;
+        s0 += o; s1 += o; hl = CAB_LEN; hs = 1;
+        if (st.safe <= 0) wheels(st, c, dt, lim, pl, pw);
+      }
+      const reach = pl + hl / 2 * hs, wsum = pw + c.w / 2 * hs;
       if (st.safe <= 0 && dx < wsum && Math.min(s0, s1) < reach && Math.max(s0, s1) > -reach) {
         const side = c.x >= st.x ? 1 : -1;
         const closing = st.v - c.v;
@@ -206,6 +247,7 @@ export function step(st, input, dt, { road, traffic, t }) {
         if (!crash) {
           if (bump(st, c, side, s1, reach, dx, wsum, dt, lim, power)) {
             touched++;
+            if (c.large || c.under) big = true;
             if (side > 0) hi = Math.min(hi, c.x - wsum); else lo = Math.max(lo, c.x + wsum);
             if (!sc || c.v < sc.v) { sc = c; scSide = side; }
           }
@@ -217,12 +259,15 @@ export function step(st, input, dt, { road, traffic, t }) {
         continue;
       }
       // near miss: centres cross, sides almost touching but the hit boxes do not overlap
-      if (s0 * s1 <= 0 && dx >= wsum && !st.seen.has(c.id)) {
+      // (under a semi: its centre passing over you counts, the most daring pass)
+      if (s0c * s1c <= 0 && (c.under || dx >= wsum) && !st.seen.has(c.id)) {
         const gap = dx - (c.w + k.width) / 2;
         if (gap < NEAR_GAP) {
           st.seen.set(c.id, t);
-          st.stacks = Math.min(STACK_MAX, st.stacks + 1); st.stackT = STACK_TIME;
-          emit('near', c.id, c.x >= st.x ? 1 : -1, clamp(1 - Math.max(gap, 0) / NEAR_GAP, 0, 1));
+          // a stage needs full speed and a lane change since the last counted one
+          const count = st.v >= NEAR_SPEED * top0 && st.wd >= WEAVE;
+          if (count) { st.stacks = Math.min(STACK_MAX, st.stacks + 1); st.stackT = STACK_TIME; st.wx = st.x; st.wd = 0; }
+          emit('near', c.id, c.x >= st.x ? 1 : -1, clamp(1 - Math.max(gap, 0) / NEAR_GAP, 0, 1), count);
         }
       }
     }
@@ -231,7 +276,7 @@ export function step(st, input, dt, { road, traffic, t }) {
     if (touched > 0) {
       const gap = Math.max(lo, -lim) - Math.min(hi, lim);
       if (gap > 0) {
-        if (gap <= SQUEEZE_OK) st.v = Math.max(0, st.v - SQUEEZE_DRAG * touched * dt);
+        if (gap <= (big ? SQUEEZE_BIG : SQUEEZE_OK)) st.v = Math.max(0, st.v - SQUEEZE_DRAG * touched * dt);
         else if (st.v - sc.v > (CRASH_RATIO - 1) * Math.abs(sc.v)) { if (hitCar(st, sc, scSide, st.v - sc.v, t)) return EV; }
         else if (sc.v > 0) st.v = Math.min(st.v, sc.v * BUMP_FOLLOW);
       }
