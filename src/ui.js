@@ -101,7 +101,7 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute, onVolume
   const setMuted = (m) => audioRows.forEach((r) => { r.mb.textContent = m ? 'Unmute' : 'Mute'; });
   const setVol = (v) => audioRows.forEach((r) => { r.sl.value = v; });
   audioRow(panel).classList.add('arow');
-  h('div', 'hint', 'W/S or arrows: gas, brake, steer. Mouse: move steers, left/right button gas/brake. Pad: stick, RT, LT. Close calls: +30 km/h, up to 5x. Space: back in after a crash.', panel);
+  h('div', 'hint', 'W/S or arrows: gas, brake, steer. Mouse: move steers, left/right button gas/brake. Pad: stick, RT, LT. Close calls at top speed: +15 km/h, up to 5x. Space: back in after a crash.', panel);
 
   // ---- preview ----
   const rend = new THREE.WebGLRenderer({ canvas: cv, alpha: true, antialias: true });
@@ -201,11 +201,14 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute, onVolume
   const bestHud = h('div', 'besthud', '', tm);
   const boostBar = h('i', null, null, h('div', 'boost', null, tm));
   const safeEl = h('div', 'safe', 'Safe', tm);
+  const slipEl = h('div', 'safe slip', 'Slipstream', tm);
+  const chipOf = (cls) => { const el = h('div', 'chip ' + cls, null, hud); return { el, dot: h('span', 'dot', null, el), name: h('span', 'rn', '', el), d: h('b', null, '', el) }; };
+  const chipA = chipOf('ahead'), chipB = chipOf('behind');
   const rankEl = h('ol', 'rank', null, hud);
   const rows = [];
   for (let i = 0; i < 8; i++) {
     const li = h('li', null, null, rankEl);
-    rows.push({ li, dot: h('span', 'dot', null, li), name: h('span', 'rn', '', li), d: h('span', 'rd', '', li), c: {} });
+    rows.push({ li, dot: h('span', 'dot', null, li), name: h('span', 'rn', '', li), d: h('span', 'rd', '', li), g: h('span', 'rg', '', li), c: {} });
   }
   const br = h('div', 'br', null, hud);
   const ramEl = h('div', 'rams', null, br);
@@ -239,6 +242,13 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute, onVolume
     cache.set(key, on); el.style.display = on ? '' : 'none';
   }
   let wasAlive = true;
+  // chip for the nearest player ahead / behind; names come from the network, so textContent only
+  function chip(ch, key, p, arrow) {
+    show(ch.el, key, !!p);
+    if (!p) return;
+    if (cache.get(key + 'c') !== p.color) { cache.set(key + 'c', p.color); const c = css(colors[p.color]?.hex ?? 0xffffff); ch.dot.style.background = c; ch.el.style.borderColor = c; }
+    set(ch.name, key + 'n', p.name); set(ch.d, key + 'd', arrow + ' ' + p.d + ' m');
+  }
 
   function update(s) {
     if (s.best != null) best = s.best;
@@ -254,13 +264,15 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute, onVolume
     const nStk = s.stacks | 0;
     show(stk, 'stkon', nStk > 0);
     if (nStk > 0) {
-      set(stkTxt, 'stk', '+' + 30 * nStk + ' km/h');
+      set(stkTxt, 'stk', '+' + 15 * nStk + ' km/h');
       pips.forEach((p, i) => p.classList.toggle('on', i < nStk));
       stkBar.style.width = Math.round(Math.max(0, Math.min(1, (s.stackT || 0) / 5)) * 100) + '%';
       stk.classList.toggle('max', nStk >= 5);
       if (nStk > lastStacks) { stk.classList.remove('pop'); void stk.offsetWidth; stk.classList.add('pop'); }
     }
     lastStacks = nStk;
+    show(slipEl, 'slipon', (s.draft || 0) > 0.15);
+    chip(chipA, 'ca', s.ahead, '▲'); chip(chipB, 'cb', s.behind, '▼');
     show(safeEl, 'safeon', s.safe > 0);
     if (s.safe > 0) set(safeEl, 'safe', 'Safe ' + Math.ceil(s.safe));
 
@@ -296,6 +308,8 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute, onVolume
         if (c.name !== p.name) { c.name = p.name; r.name.textContent = p.name; }
         const d = fmtDist(p.dist) + (p.alive ? '' : ' ✖');
         if (c.d !== d) { c.d = d; r.d.textContent = d; }
+        const g = p.ds == null ? '' : (p.ds >= 0 ? '▲ ' : '▼ ') + Math.abs(p.ds) + ' m';
+        if (c.g !== g) { c.g = g; r.g.textContent = g; }
         if (c.me !== p.me) { c.me = p.me; r.li.classList.toggle('me', !!p.me); }
       });
     }

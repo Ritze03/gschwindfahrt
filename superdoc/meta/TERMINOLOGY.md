@@ -18,6 +18,10 @@ appending. This file stays in context for the whole session.
 
 **Close call** — passing a car without touching it (gap under 0.7 m); gives a stack. See [driving](../features/driving.md).
 
-**Stack** — one +30 km/h step of the close-call boost, up to 5, sharing one 5 s timer. See [driving](../features/driving.md).
+**Stack** — one +15 km/h step of the close-call boost, up to 5, one 5 s timer; counts only at top speed after a lane change. See [driving](../features/driving.md).
+
+**Slipstream** — the speed gain and drag cut right behind another player. See [driving](../features/driving.md).
+
+**Semi** — the truck with the open trailer you can drive under. See [driving](../features/driving.md).
 
 **Graze** — a contact below the crash limit: you lose a little speed and are pushed out. See [driving](../features/driving.md).

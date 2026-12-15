@@ -48,6 +48,26 @@ export function createEffects(renderer, scene, camera) {
     quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   } catch (e) { target = null; }
 
+  // Rear-view mirror: a second camera looking backwards into a small linear target (same space as the main
+  // scene target, so the final pass tone-maps and converts it with the rest of the picture).
+  let mTarget = null, mCam = null, mOn = false, mTick = 0;
+  const hid = [];
+  try {
+    mTarget = new THREE.WebGLRenderTarget(512, 144, { type: THREE.HalfFloatType });
+    mCam = new THREE.PerspectiveCamera(55, 512 / 144, 0.3, 250);
+  } catch (e) { mTarget = null; }
+
+  function renderMirror() {
+    mCam.position.copy(camera.position);
+    mCam.rotation.set(-camera.rotation.x, camera.rotation.y + Math.PI, -camera.rotation.z, 'YXZ');
+    // cockpit, speed lines, particles and stars are all camera children
+    const ch = camera.children;
+    for (let i = 0; i < ch.length; i++) { hid[i] = ch[i].visible; ch[i].visible = false; }
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(mTarget); renderer.render(scene, mCam); renderer.setRenderTarget(prev);
+    for (let i = 0; i < ch.length; i++) ch[i].visible = hid[i];
+  }
+
   // Speed lines: camera-space streaks flying towards the viewer.
   const lx = new Float32Array(LINES), ly = new Float32Array(LINES), lz = new Float32Array(LINES), lb = new Float32Array(LINES);
   const lpos = new Float32Array(LINES * 6), lcol = new Float32Array(LINES * 6);
@@ -84,7 +104,7 @@ export function createEffects(renderer, scene, camera) {
   let W = 1, H = 1, pr = Math.min(globalThis.devicePixelRatio || 1, 2), frameAcc = 0, frameN = 0, frameT = 0;
   let time = 0, fovBase = 70, kick = 0, impulse = 0, nudge = 0, flashSide = 0, flash = 0, flashWhite = 0, aliveK = 1, prevAlive = true;
   let roll = 0, pitch = 0, crashT = -1, freeze = 0, dir = 1, fade = 0, safeK = 0, boostK = 0;
-  let zoomBlur = 0;
+  let zoomBlur = 0, draftK = 0;
 
   function reset() {
     crashT = -1; freeze = 0; impulse = 0; kick = 0; nudge = 0; flash = 0; flashWhite = 0; zoomBlur = 0; fade = 1;
@@ -100,7 +120,7 @@ export function createEffects(renderer, scene, camera) {
     if (!ev) return;
     const side = ev.side || 1, pw = ev.power ?? 0.5;
     switch (ev.type) {
-      case 'near': kick = Math.max(kick, 2 + 3 * pw); nudge = -side * 0.1; flashSide = side; flash = 1; impulse = Math.max(impulse, 0.15); break;
+      case 'near': if (ev.count === false) break; kick = Math.max(kick, 2 + 3 * pw); nudge = -side * 0.1; flashSide = side; flash = 1; impulse = Math.max(impulse, 0.15); break;
       case 'scrape':
         impulse = Math.max(impulse, 0.35);
         for (let i = 0; i < 3; i++) emit(side * rnd(0.8, 1), rnd(-0.55, -0.4), -1.2, -side * rnd(0, 0.8), rnd(0.2, 1.5), rnd(5, 10), rnd(0.2, 0.4), 0.014, i % 2 ? 0xffd040 : 0xff8020, 1, 4);
@@ -117,7 +137,7 @@ export function createEffects(renderer, scene, camera) {
     }
   }
 
-  function update({ speed01 = 0, boost = 0, alive = true, safe = 0, dt = 1 / 60, steer, gas, brake = 0 } = {}) {
+  function update({ speed01 = 0, boost = 0, alive = true, safe = 0, dt = 1 / 60, steer, gas, brake = 0, draft = 0 } = {}) {
     dt = clamp(dt, 0.001, 0.1); time += dt;
     const rm = mq && mq.matches ? 0.25 : 1;
     const s01 = clamp(speed01, 0, 1.1);
@@ -131,6 +151,7 @@ export function createEffects(renderer, scene, camera) {
 
     aliveK += ((alive ? 1 : 0) - aliveK) * (1 - Math.exp(-6 * dt));
     boostK += (clamp(boost, 0, 1) - boostK) * (1 - Math.exp(-8 * dt));
+    draftK += (clamp(draft, 0, 1) - draftK) * (1 - Math.exp(-5 * dt));
     safeK += ((safe > 0 ? Math.min(1, safe * 3) : 0) - safeK) * (1 - Math.exp(-10 * dt));
     if (freeze > 0) { freeze -= dt; } else if (crashT >= 0) crashT += dt;
 
@@ -161,7 +182,7 @@ export function createEffects(renderer, scene, camera) {
     camera.translateX(dx); camera.translateY(dy);
 
     // Speed lines.
-    const I = clamp(sstep(0.45, 1, s01) * 0.9 + boostK * 0.6, 0, 1.4) * aliveK;
+    const I = clamp(sstep(0.45, 1, s01) * 0.9 + boostK * 0.6 + draftK * 0.25, 0, 1.4) * aliveK;
     const fl = flash > 0.05;
     lines.visible = I > 0.02 || fl;
     if (lines.visible) {
@@ -213,7 +234,7 @@ export function createEffects(renderer, scene, camera) {
 
     // Full-screen pass.
     if (U) {
-      const bl = (0.12 * sstep(0.3, 1, s01) + 0.07 * boostK) * aliveK + zoomBlur * 0.15;
+      const bl = (0.12 * sstep(0.3, 1, s01) + 0.07 * boostK + 0.04 * draftK) * aliveK + zoomBlur * 0.15;
       U.uBlur.value = bl * (rm < 1 ? 0.3 : 1);
       U.uFringe.value = (0.004 * s01 + 0.004 * boostK + zoomBlur * 0.01) * rm * aliveK;
       U.uVig.value = 0.25 + (0.4 * s01 + 0.2 * boostK) * aliveK;
@@ -225,6 +246,7 @@ export function createEffects(renderer, scene, camera) {
 
   function render() {
     if (freeze > 0) return; // hold the last frame for the slapstick freeze
+    if (mOn && mTarget && (mTick++ & 1) === 0) renderMirror();
     if (!target) { renderer.render(scene, camera); return; }
     renderer.setRenderTarget(target); renderer.render(scene, camera);
     renderer.setRenderTarget(null); renderer.render(quadScene, quadCam);
@@ -237,5 +259,5 @@ export function createEffects(renderer, scene, camera) {
     if (target) target.setSize(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)));
   }
 
-  return { event, update, render, resize };
+  return { event, update, render, resize, setMirror(on) { mOn = !!on; }, get mirrorTexture() { return mTarget && mTarget.texture; }, get mirrorTarget() { return mTarget; } };
 }

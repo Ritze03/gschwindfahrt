@@ -14,7 +14,17 @@ Braking helps steering. The menu has a volume slider and a mute button.
 
 ## Close calls
 
-Pass a car without touching it and you get +30 km/h for 5 seconds. Each close call adds one, up to 5 (+150 km/h), and resets the timer to 5 seconds.
+Pass a car without touching it for a close call. Drive at your top speed and change lanes between close calls: each one then adds a stack of +15 km/h, up to 5 (+75 km/h), and resets a 5 second timer. Close calls at lower speed or in the same lane still sound and feel good but give no stack.
+
+Weave, do not hug the lane line. The mirror shows the road behind, and the ranking and two chips show how far ahead and behind your friends are.
+
+## Slipstream
+
+Right behind another player you sit in their slipstream: less drag and a little extra speed. "Slipstream" shows on screen while it works.
+
+## Trucks
+
+Semis have an open trailer: you can drive under it, between the rear wheels and the cab. Only the Micro fits between a truck and a normal car; for any other car the gap is a certain crash.
 
 ## Cars
 
