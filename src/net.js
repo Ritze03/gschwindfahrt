@@ -19,6 +19,8 @@ export function decodeLoc(b) {
   const d = new DataView(b.buffer, b.byteOffset, b.length), n = [];
   for (let i = 0; i < 7; i++) { const f = d.getFloat64(i * 8); if (!Number.isFinite(f)) return null; n.push(f); }
   if (n[5] !== 0 && n[5] !== 1) return null;
+  const [, s, x, v, vx, , dist] = n;
+  if (!(s > -1000 && s < 3e6 && v >= 0 && v <= 200 && Math.abs(vx) <= 50 && Math.abs(x) <= 50 && dist >= 0 && dist <= 1e9)) return null;
   return { sent: n[0], s: n[1], x: n[2], v: n[3], vx: n[4], alive: n[5] === 1, dist: n[6] };
 }
 export function cleanHi(m) {
@@ -56,13 +58,12 @@ export class SharedClock {
   time() {
     const r = this.raw(), dt = r - this.last; this.last = r;
     const err = this.target - this.offset, a = Math.abs(err);
-    if (a > 0) this.offset += Math.sign(err) * Math.min(a, (a < 0.1 ? 0.005 : 0.05) * dt);
+    if (a > 0) this.offset += Math.sign(err) * Math.min(a, (a < 0.1 ? 0.02 : 0.1) * dt);
     return r + this.offset;
   }
   // wanted: offset that would make time() equal the reference
   follow(wanted) {
-    const err = wanted - this.offset;
-    if (Math.abs(err) > 0.25) { this.offset = wanted; this.target = wanted; } else this.target = wanted;
+    this.target = wanted;
   }
   jump(wanted) { this.offset = this.target = wanted; }
 }
@@ -118,7 +119,7 @@ export function createNet({ room, name, car, color }, { joinRoom: injected, now:
   const clock = new SharedClock(() => nowMs() / 1000);
   const net = {
     status: code ? 'connecting' : 'alone', onchange: null,
-    time: () => clock.time(),
+    time: () => clock.time(), jumps: 0, synced: false, unreachable: false,
     send: () => {}, peers: () => list, leave: async () => {},
   };
   const list = [];
@@ -129,13 +130,18 @@ export function createNet({ room, name, car, color }, { joinRoom: injected, now:
   const gate = new SendGate();
   const view = { s: 0, x: 0 };
   let r = null, selfId = '', hiA, locA, clkA, timers = [], unsubs = [], left = false, ready = false, graceUp = false;
-  let errs = 0, lastAlive = null, pending = null, nextReq = 1;
+  let errs = 0, warned = false, lastAlive = null, pending = null, nextReq = 1;
 
   const setStatus = (st) => { if (net.status !== st && !left) { net.status = st; net.onchange?.(); } };
   const refresh = () => {
     if (left || net.status === 'failed') return;
     if (peers.size) setStatus('connected');
     else if (ready && graceUp) setStatus('alone');
+  };
+  const flagUnreachable = () => {
+    if (!errs || peers.size || net.unreachable) return;
+    net.unreachable = true; net.onchange?.();
+    if (!warned) { warned = true; console.warn('net: no connection to any player'); }
   };
   const smallest = () => { let m = selfId; for (const id of peers.keys()) if (id < m) m = id; return m; };
 
@@ -154,12 +160,15 @@ export function createNet({ room, name, car, color }, { joinRoom: injected, now:
   const onClock = (p, data) => {
     const a = data?.buffer && data.byteLength === 24 ? new Float64Array(data.buffer.slice(data.byteOffset, data.byteOffset + 24)) : null;
     if (!a || !a.every(Number.isFinite)) return;
+    if (a[0] === 1 && !(a[2] >= 0 && a[2] <= 1e6)) return;
     if (a[0] === 0) { clkA.send(pack(1, a[1], clock.time()), { target: p.id }).catch(() => {}); return; }
     const t0 = p.reqs.get(a[1]); if (t0 === undefined) return;
     p.reqs.delete(a[1]);
     const raw = nowMs() / 1000, rtt = raw - t0;
     if (rtt < 0 || rtt > 5) return;
-    applySample(clock, p.filter, rtt, a[2] + rtt / 2 - raw, smallest() === p.id && p.id < selfId);
+    const res = applySample(clock, p.filter, rtt, a[2] + rtt / 2 - raw, smallest() === p.id && p.id < selfId);
+    net.synced = true;
+    if (res === 'jump') net.jumps++;
     p.ping = Math.round(p.filter.rtt * 1000);
   };
 
@@ -168,6 +177,7 @@ export function createNet({ room, name, car, color }, { joinRoom: injected, now:
     st = newPeer(id); peers.set(id, st);
     hiA.send(me, { target: id }).catch(() => {});
     for (let i = 0; i < 5; i++) timers.push(setTimeout(() => !left && peers.has(st.id) && requestClock(st), i * 150));
+    net.unreachable = false;
     refresh(); net.onchange?.();
     return st;
   };
@@ -182,7 +192,7 @@ export function createNet({ room, name, car, color }, { joinRoom: injected, now:
       unsubs.push(
         r.onUserJoin((c) => ensure(c.peerId)),
         r.onUserLeave((c) => leavePeer(c.peerId)),
-        r.onError?.(() => { errs++; }),
+        r.onError?.(() => { errs++; if (graceUp) flagUnreachable(); }),
         hiA.onMessage((m, c) => { const p = ensure(c.peerId), h = cleanHi(m); if (h) Object.assign(p, h); }),
         locA.onMessage((m, c) => {
           const l = decodeLoc(m); if (!l) return; const p = ensure(c.peerId);
@@ -191,10 +201,11 @@ export function createNet({ room, name, car, color }, { joinRoom: injected, now:
         clkA.onMessage((m, c) => onClock(ensure(c.peerId), m)),
       );
       selfId = (await r.getSelf()).peerId;
+      if (left) return;
       timers.push(setInterval(() => { for (const p of peers.values()) requestClock(p); }, 2000));
       timers.push(setTimeout(() => {
         graceUp = true; refresh();
-        if (errs && !peers.size) { console.warn('net: no connection to any player'); net.unreachable = true; net.onchange?.(); }
+        flagUnreachable();
       }, 4000));
       await Promise.race([r.ready, new Promise((ok) => setTimeout(ok, 5000))]);
       ready = true; refresh();

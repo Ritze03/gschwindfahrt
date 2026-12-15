@@ -35,7 +35,7 @@ let player = createPlayer(CARS[0]);
 let soloSeed = rnd32(), soloT = 0, menuT = 0, menuS = 0;
 let best = 0, myColor = 0, myName = 'You';
 try { best = +localStorage.getItem(BEST_KEY) || 0; } catch (e) { /* no storage */ }
-let saved = best, crashAt = 0, crashS = 0, startedAt = 0, joinDone = false, farToast = false, unreachToast = false;
+let saved = best, crashAt = 0, crashS = 0, startedAt = 0, joinDone = false, farToast = false, unreachToast = false, seenJumps = 0;
 const knocked = [], nearBuf = [], listBuf = [], rankPool = [], ranking = [], noPeers = [];
 const game = { auto: null, get t() { return room ? net.time() : soloT; }, get room() { return room; }, get info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures }; }, get player() { return player; }, get net() { return net; }, get traffic() { return traffic; }, get road() { return road; } };
 window.__game = game;
@@ -67,7 +67,7 @@ const ui = createUI(document.getElementById('ui'), {
     spawnSolo();
     cockpit.setCar(player.car, COLORS[o.color].hex);
     cockpit.setVisible(true);
-    knocked.length = 0; soloT = 0; acc = 0; joinDone = false; farToast = false; unreachToast = false;
+    knocked.length = 0; soloT = 0; acc = 0; joinDone = false; farToast = false; unreachToast = false; seenJumps = 0;
     startedAt = performance.now() / 1000;
     running = true; ui.showHud(); audio.resume();
   },
@@ -75,13 +75,17 @@ const ui = createUI(document.getElementById('ui'), {
   onMute() { audio.setMuted(!audio.muted); },
 });
 
-// Lane that is freest when the 2 s of safety end (traffic is a pure function of s and t)
+// Lane that is freest from when the 2 s of safety end until 1.5 s later, driving straight (traffic is a pure function of s and t)
 function pickLane(s0, v, t) {
-  const cars = traffic.near(s0 + v * SAFE_TIME, t + SAFE_TIME, 40, 40, nearBuf);
+  const t1 = t + SAFE_TIME, cars = traffic.near(s0 + v * SAFE_TIME, t1, 60, 120, nearBuf);
   let lane = 2, free = -1;
   for (let L = 2; L < 5; L++) {
     let m = 1e9;
-    for (let i = 0; i < cars.length; i++) if (cars[i].lane === L) m = Math.min(m, Math.abs(cars[i].s - s0 - v * SAFE_TIME));
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      if (c.lane !== L) continue;
+      for (let k = 0; k <= 3; k++) m = Math.min(m, Math.abs(c.s - s0 - v * SAFE_TIME + (c.v - v) * k * 0.5));
+    }
     if (m > free) { free = m; lane = L; }
   }
   return lane;
@@ -111,7 +115,7 @@ function reenter(fromS) {
     const score = n * 500 - Math.abs(a.s - fromS);
     if (score > bscore) { bscore = score; bp = a; }
   }
-  if (!bp) { spawn(player, { s: fromS, x: LANE_X[2], v: 25 }); return; }
+  if (!bp) { spawn(player, { s: fromS, x: LANE_X[pickLane(fromS, SOLO_V, t)], v: SOLO_V }); return; }
   const s0 = bp.s - 12;
   spawn(player, { s: s0, x: LANE_X[pickLane(s0, bp.v, t)], v: bp.v });
 }
@@ -132,6 +136,7 @@ function onEvent(ev) {
   switch (ev.type) {
     case 'near': input.rumble(0.15, 60); break;
     case 'scrape': input.rumble(0.25, 80); break;
+    case 'bump': input.rumble(0.4, 120); break;
     case 'crash': input.rumble(1, 400); crashAt = performance.now() / 1000; crashS = player.s; saveBest(); break;
     case 'ram': case 'flip': {
       input.rumble(ev.type === 'ram' ? 0.7 : 0.8, 200);
@@ -150,7 +155,9 @@ function onEvent(ev) {
 const tmp = { x: 0, y: 0, z: 0 }, org = { x: 0, y: 0, z: 0 }, autoInp = { steer: 0, gas: 0, brake: 0, action: false, back: false };
 let acc = 0, last = performance.now();
 function frame(nowMs) {
-  requestAnimationFrame(frame);
+  addEventListener('pagehide', leaveNet);
+addEventListener('pageshow', (e) => { if (e.persisted) goMenu(); });
+requestAnimationFrame(frame);
   const gap = (nowMs - last) / 1000; last = nowMs;
   const dt = Math.min(0.1, gap);
   const inp = game.auto ? Object.assign(autoInp, game.auto) : input.poll();
@@ -164,6 +171,7 @@ function frame(nowMs) {
   } else {
     if (room && gap > 1) { acc = 0; player.safe = Math.max(player.safe, SAFE_TIME); } // hidden tab: do not simulate
     else acc += dt;
+    if (room && net.jumps !== seenJumps) { seenJumps = net.jumps; player.safe = Math.max(player.safe, SAFE_TIME); }
     const tf = room ? net.time() : 0;
     while (acc >= STEP) {
       acc -= STEP;
@@ -175,11 +183,11 @@ function frame(nowMs) {
     if (room) {
       peers = net.peers();
       const lp = nearestLiving(peers);
-      if (!joinDone && lp) {
+      if (!joinDone && lp && net.synced) {
         joinDone = true;
-        if (player.alive && sec - startedAt < 4.5 && Math.abs(lp.s - player.s) > 300) reenter(player.s);
+        if (player.alive && crashAt < startedAt && sec - startedAt < 4.5 && Math.abs(lp.s - player.s) > 300) reenter(player.s);
       } else if (!joinDone && sec - startedAt > 4.5) joinDone = true;
-      const far = player.alive && lp && lp.s - player.s > 1500;
+      const far = player.alive && lp && Math.abs(lp.s - player.s) > 800;
       if (far && !farToast) { farToast = true; ui.toast('Press Space to rejoin your group'); }
       else if (!far) farToast = false;
       if (inp.action && far) reenter(player.s);
@@ -238,4 +246,6 @@ function frame(nowMs) {
   }
   fx.render();
 }
+addEventListener('pagehide', leaveNet);
+addEventListener('pageshow', (e) => { if (e.persisted) goMenu(); });
 requestAnimationFrame(frame);

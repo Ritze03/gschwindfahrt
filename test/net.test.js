@@ -145,7 +145,7 @@ function fakeJoin() {
   const actions = {}, room = {
     ready: Promise.resolve(),
     makeAction: (n) => (actions[n] = { sent: [], send: async (d, o) => { actions[n].sent.push([d, o]); }, onMessage: (h) => { actions[n].h = h; return () => {}; } }),
-    onUserJoin: (h) => { room.j = h; return () => {}; }, onUserLeave: (h) => { room.l = h; return () => {}; }, onError: () => () => {},
+    onUserJoin: (h) => { room.j = h; return () => {}; }, onUserLeave: (h) => { room.l = h; return () => {}; }, onError: (h) => { room.e = h; return () => {}; },
     getSelf: async () => ({ peerId: 'zzz' }), leave: async () => {},
   };
   return { room, actions, joinRoom: () => room };
@@ -193,4 +193,102 @@ test('solo room: no network, status alone, time starts at 0', async () => {
   n.send({ s: 0, x: 0, v: 0, vx: 0, alive: true, dist: 0 });
   assert.deepEqual(n.peers(), []);
   await n.leave(); await n.leave();
+});
+
+test('each out-of-range field is rejected', () => {
+  const ok = { s: 1000, x: 0, v: 50, vx: 0, alive: true, dist: 10 };
+  assert.ok(decodeLoc(encodeLoc(1, ok)));
+  for (const bad of [{ s: 1e9 }, { s: -1000 }, { s: 3e6 }, { v: -1 }, { v: 201 }, { vx: 51 }, { vx: -51 }, { x: 51 }, { x: -51 }, { dist: -1 }, { dist: 1.1e9 }])
+    assert.equal(decodeLoc(encodeLoc(1, { ...ok, ...bad })), null, JSON.stringify(bad));
+  for (const good of [{ s: -999 }, { s: 2.9e6 }, { v: 0 }, { v: 200 }, { vx: -50 }, { x: 50 }, { dist: 1e9 }])
+    assert.ok(decodeLoc(encodeLoc(1, { ...ok, ...good })), JSON.stringify(good));
+});
+
+// Peers a < b < c; c is 0.6 s behind a and b. Everyone probes everyone every 2 s with asymmetric delays.
+test('three peers, two groups 0.6 s apart: never backwards, agree within 50 ms', () => {
+  let now = 0;
+  const ids = [0, 1, 2];
+  const cl = ids.map((i) => new SharedClock(() => now + [11, 700, 33][i])); // raw origins
+  cl[0].offset = cl[0].target = -11 + 0.6; cl[1].offset = cl[1].target = -700 + 0.6; cl[2].offset = cl[2].target = -33; // c is 0.6 behind
+  const fl = ids.map(() => ids.map(() => new ClockFilter())), last = [-Infinity, -Infinity, -Infinity];
+  const origin = [11, 700, 33];
+  for (now = 0; now < 40; now += 1 / 60) {
+    const t = cl.map((c, i) => { const v = c.time(); assert.ok(v >= last[i], `peer ${i} went back at ${now}`); return (last[i] = v); });
+    if (Math.abs(now % 2) < 1 / 60) for (const a of ids) for (const b of ids) if (a !== b) {
+      const out = 0.03 + 0.01 * a, back = 0.05 - 0.01 * b, rawBack = now + out + back + origin[a];
+      const peerTime = now + out + origin[b] + cl[b].offset;
+      applySample(cl[a], fl[a][b], out + back, peerTime + (out + back) / 2 - rawBack, b < a);
+    }
+  }
+  const t = cl.map((c) => c.time());
+  assert.ok(Math.max(...t) - Math.min(...t) < 0.05, `spread ${Math.max(...t) - Math.min(...t)}`);
+});
+
+test('a 0.12 s error is slewed below 0.02 s within 8 s', () => {
+  let now = 0; const c = new SharedClock(() => now); c.time();
+  c.follow(c.offset + 0.12);
+  for (; now < 8; now += 1 / 60) c.time();
+  assert.ok(Math.abs(c.target - c.offset) < 0.02, `left ${c.target - c.offset}`);
+});
+
+const reply = (id, t) => new Uint8Array(Float64Array.from([1, id, t]).buffer);
+const flush = () => new Promise((r) => setImmediate(r));
+
+test('unreachable is set by a late error and cleared by a peer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const fj = fakeJoin(); const warn = t.mock.method(console, 'warn', () => {});
+  const net = createNet({ room: 'abc', name: 'me', car: 1, color: 2 }, { joinRoom: fj.joinRoom, now: () => 1000 });
+  await flush();
+  fj.room.e(new Error('early')); // before the grace
+  assert.equal(net.unreachable, false);
+  t.mock.timers.tick(4000); await flush();
+  assert.equal(net.unreachable, true, 'error before 4 s counted at 4 s');
+  net.unreachable = false;
+  fj.room.e(new Error('late'));
+  assert.equal(net.unreachable, true);
+  fj.room.e(new Error('later'));
+  assert.equal(warn.mock.callCount(), 1);
+  fj.room.j({ peerId: 'p1', userId: 'p1' });
+  assert.equal(net.unreachable, false);
+  await net.leave();
+});
+
+test('late error with no earlier error sets unreachable', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const fj = fakeJoin(); t.mock.method(console, 'warn', () => {});
+  const net = createNet({ room: 'abc', name: 'me', car: 1, color: 2 }, { joinRoom: fj.joinRoom, now: () => 1000 });
+  await flush(); t.mock.timers.tick(4000); await flush();
+  assert.equal(net.unreachable, false);
+  fj.room.e(new Error('10 s')); assert.equal(net.unreachable, true);
+  await net.leave();
+});
+
+test('jumps counts clock jumps and synced is set by any applied reply', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const fj = fakeJoin();
+  const net = createNet({ room: 'abc', name: 'me', car: 1, color: 2 }, { joinRoom: fj.joinRoom, now: () => 1000 });
+  await flush();
+  assert.equal(net.synced, false); assert.equal(net.jumps, 0);
+  fj.room.j({ peerId: 'p1', userId: 'p1' });
+  t.mock.timers.tick(1); await flush();
+  const id = new Float64Array(fj.actions.clk.sent[0][0].buffer)[1];
+  fj.actions.clk.h(reply(id, 1e9), { peerId: 'p1' }); // out of range: ignored
+  assert.equal(net.synced, false);
+  fj.actions.clk.h(reply(id, 100), { peerId: 'p1' });
+  assert.equal(net.synced, true); assert.equal(net.jumps, 1);
+  assert.ok(net.time() > 99);
+  await net.leave();
+});
+
+test('leaving during the join leaks no timer and leaves the room', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const fj = fakeJoin(); let left = 0, release;
+  fj.room.getSelf = () => new Promise((ok) => { release = () => ok({ peerId: 'zzz' }); });
+  fj.room.leave = async () => { left++; };
+  const net = createNet({ room: 'abc', name: 'me', car: 1, color: 2 }, { joinRoom: fj.joinRoom, now: () => 1000 });
+  await flush();
+  await net.leave(); release(); await flush();
+  assert.equal(left, 1);
+  t.mock.timers.tick(10000); // an interval left behind would call clk.send
+  assert.equal(fj.actions.clk.sent.length, 0);
 });
