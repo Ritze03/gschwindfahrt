@@ -216,8 +216,8 @@ export function step(st, input, dt, { road, traffic, t }) {
         if (hitCar(st, c, side, closing, t)) return EV;
         continue;
       }
-      // near miss: centres cross, sides almost touching
-      if (s0 * s1 <= 0 && !st.seen.has(c.id)) {
+      // near miss: centres cross, sides almost touching but the hit boxes do not overlap
+      if (s0 * s1 <= 0 && dx >= wsum && !st.seen.has(c.id)) {
         const gap = dx - (c.w + k.width) / 2;
         if (gap < NEAR_GAP) {
           st.seen.set(c.id, t);

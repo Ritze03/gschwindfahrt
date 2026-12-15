@@ -487,3 +487,13 @@ test('at 137 m/s: oncoming car still crashes, and a close pass is still one near
   assert.equal(p.alive, true);
   assert.equal(ev.filter((e) => e.type === 'near').length, 1);
 });
+
+test('safe time: passing through a car is no close call, a genuine pass is', () => {
+  const through = make('coupe', { v: 40, safe: true });
+  const hit = run(through, gasIn, 1, { road: road(), traffic: { near: () => [{ id: 'n', s: 30, x: 0, v: 0, dir: 1, w: 1.8, l: 4.2 }] } });
+  assert.equal(hit.filter((e) => e.type === 'near').length, 0);
+  assert.equal(through.stacks, 0);
+  const pass = make('coupe', { v: 40, safe: true });
+  const ev = run(pass, gasIn, 1, { road: road(), traffic: { near: () => [{ id: 'n', s: 30, x: 2.3, v: 0, dir: 1, w: 1.8, l: 4.2 }] } });
+  assert.equal(ev.filter((e) => e.type === 'near').length, 1);
+});

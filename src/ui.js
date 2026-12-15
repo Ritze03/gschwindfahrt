@@ -101,7 +101,7 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute, onVolume
   const setMuted = (m) => audioRows.forEach((r) => { r.mb.textContent = m ? 'Unmute' : 'Mute'; });
   const setVol = (v) => audioRows.forEach((r) => { r.sl.value = v; });
   audioRow(panel).classList.add('arow');
-  h('div', 'hint', 'W/S or arrows: gas, brake, steer. Mouse: move steers, left/right button gas/brake. Pad: stick, RT, LT. Near misses boost. Space: back in after a crash.', panel);
+  h('div', 'hint', 'W/S or arrows: gas, brake, steer. Mouse: move steers, left/right button gas/brake. Pad: stick, RT, LT. Close calls: +30 km/h, up to 5x. Space: back in after a crash.', panel);
 
   // ---- preview ----
   const rend = new THREE.WebGLRenderer({ canvas: cv, alpha: true, antialias: true });
