@@ -72,12 +72,16 @@ export function createCockpit(camera) {
   // Frame: slim A-pillars, header, mirror.
   for (const s of [-1, 1]) part(rig, new THREE.BoxGeometry(0.07, 1.3, 0.06), 0x1a1a1e, s * 1.2, 0.12, -1.0, 0, 0, s * 0.1);
   part(rig, new THREE.BoxGeometry(2.6, 0.12, 0.06), 0x1a1a1e, 0, 0.69, -1.0);
-  part(rig, new THREE.BoxGeometry(0.02, 0.1, 0.02), 0x222226, 0.42, 0.58, -0.97);
-  part(rig, new THREE.BoxGeometry(0.34, 0.1, 0.05), 0x1a1a1e, 0.42, 0.5, -0.95);
-  part(rig, new THREE.PlaneGeometry(0.31, 0.08), 0x6a8aa0, 0.42, 0.5, -0.923);
+  // Mirror at x 0.46 so it stays clear of the centre HUD; the plane shows the rear camera, flipped left to right.
+  part(rig, new THREE.BoxGeometry(0.02, 0.12, 0.02), 0x222226, 0.46, 0.62, -0.97);
+  part(rig, new THREE.BoxGeometry(0.56, 0.19, 0.05), 0x1a1a1e, 0.46, 0.47, -0.95);
+  const mirrorGeo = new THREE.PlaneGeometry(0.52, 0.147);
+  { const uv = mirrorGeo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i)); }
+  const mirrorMat = new THREE.MeshBasicMaterial({ color: 0x6a8aa0 });
+  const mirror = new THREE.Mesh(mirrorGeo, mirrorMat); mirror.position.set(0.46, 0.47, -0.923); rig.add(mirror);
 
   // Dangling toy under the mirror: a pendulum.
-  const toy = new THREE.Group(); toy.position.set(0.52, 0.45, -0.93); rig.add(toy);
+  const toy = new THREE.Group(); toy.position.set(0.46, 0.36, -0.93); rig.add(toy);
   part(toy, new THREE.BoxGeometry(0.004, 0.12, 0.004), 0xdddddd, 0, -0.06, 0);
   part(toy, new THREE.OctahedronGeometry(0.03), 0xff5599, 0, -0.14, 0);
 
@@ -147,6 +151,7 @@ export function createCockpit(camera) {
 
   return {
     setCar,
+    setMirror(tex) { mirrorMat.map = tex; mirrorMat.color.set(tex ? 0xffffff : 0x6a8aa0); mirrorMat.needsUpdate = true; },
     setVisible(v) { rig.visible = !!v; },
     update({ steer = 0, speed = 0, speed01 = 0, gas = 0, shake = 0, dt = 1 / 60 } = {}) {
       dt = clamp(dt, 0.001, 0.05); time += dt;

@@ -27,6 +27,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1500);
 scene.add(camera);
 const cockpit = createCockpit(camera), fx = createEffects(renderer, scene, camera);
+cockpit.setMirror(fx.mirrorTexture);
 const audio = createAudio(), input = createInput(window);
 
 let road, traffic, world, fleet;
@@ -36,8 +37,8 @@ let soloSeed = rnd32(), soloT = 0, menuT = 0, menuS = 0;
 let best = 0, myColor = 0, myName = 'You';
 try { best = +localStorage.getItem(BEST_KEY) || 0; } catch (e) { /* no storage */ }
 let saved = best, crashAt = 0, crashS = 0, startedAt = 0, joinDone = false, farToast = false, unreachToast = false, seenJumps = 0;
-const knocked = [], nearBuf = [], listBuf = [], rankPool = [], ranking = [], noPeers = [];
-const game = { auto: null, get t() { return room ? net.time() : soloT; }, get room() { return room; }, get info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures }; }, get player() { return player; }, get net() { return net; }, get traffic() { return traffic; }, get road() { return road; } };
+const chipA = {}, chipB = {}, knocked = [], nearBuf = [], listBuf = [], rankPool = [], ranking = [], noPeers = [];
+const game = { auto: null, get t() { return room ? net.time() : soloT; }, get room() { return room; }, get info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures }; }, get player() { return player; }, get fx() { return fx; }, get net() { return net; }, get traffic() { return traffic; }, get road() { return road; } };
 window.__game = game;
 
 function build(seed) {
@@ -66,7 +67,7 @@ const ui = createUI(document.getElementById('ui'), {
     player = createPlayer(CARS[o.car]);
     spawnSolo();
     cockpit.setCar(player.car, COLORS[o.color].hex);
-    cockpit.setVisible(true);
+    cockpit.setVisible(true); fx.setMirror(true);
     knocked.length = 0; soloT = 0; acc = 0; joinDone = false; farToast = false; unreachToast = false; seenJumps = 0;
     startedAt = performance.now() / 1000;
     running = true; ui.showHud(); audio.resume();
@@ -85,7 +86,7 @@ function pickLane(s0, v, t) {
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
       if (c.lane !== L) continue;
-      for (let k = 0; k <= 3; k++) m = Math.min(m, Math.abs(c.s - s0 - v * SAFE_TIME + (c.v - v) * k * 0.5));
+      for (let k = 0; k <= 3; k++) m = Math.min(m, Math.abs(c.s - s0 - v * SAFE_TIME + (c.v - v) * k * 0.5) - c.l / 2); // bumper gap
     }
     if (m > free) { free = m; lane = L; }
   }
@@ -95,7 +96,7 @@ function spawnSolo() { spawn(player, { s: 0, x: LANE_X[pickLane(0, SOLO_V, 0)], 
 
 function goMenu() {
   saveBest(); leaveNet(); room = false; roomCode = ''; running = false; knocked.length = 0;
-  cockpit.setVisible(false); ui.showMenu();
+  cockpit.setVisible(false); fx.setMirror(false); ui.showMenu();
 }
 build(soloSeed); cockpit.setVisible(false);
 
@@ -121,6 +122,7 @@ function reenter(fromS) {
   spawn(player, { s: s0, x: LANE_X[pickLane(s0, bp.v, t)], v: bp.v });
 }
 
+function fillChip(c, a, d) { if (!a) return null; c.name = a.name; c.color = a.color; c.d = Math.round(d / 5) * 5; return c; }
 function nearestLiving(peers) {
   let bp = null, bd = Infinity;
   for (const a of peers) {
@@ -135,7 +137,7 @@ let curT = 0, hop = 0; // hop: seconds left of the camera bump after a flip
 function onEvent(ev) {
   fx.event(ev); audio.event(ev);
   switch (ev.type) {
-    case 'near': input.rumble(0.15, 60); break;
+    case 'near': input.rumble(0.15, 60); break; // count:false = no boost stage; fx skips the animation
     case 'scrape': input.rumble(0.25, 80); break;
     case 'bump': input.rumble(0.4, 120); break;
     case 'crash': input.rumble(1, 400); crashAt = performance.now() / 1000; crashS = player.s; saveBest(); break;
@@ -172,15 +174,15 @@ function frame(nowMs) {
     else acc += dt;
     if (room && net.jumps !== seenJumps) { seenJumps = net.jumps; player.safe = Math.max(player.safe, SAFE_TIME); }
     const tf = room ? net.time() : 0;
+    if (room) peers = net.peers(); // once per frame: the same array feeds the physics (slipstream) and the HUD
     while (acc >= STEP) {
       acc -= STEP;
       curT = room ? tf - acc - STEP : soloT; // time at the start of the step
       if (!room) soloT += STEP;
-      const evs = step(player, inp, STEP, { road, traffic, t: curT });
+      const evs = step(player, inp, STEP, { road, traffic, t: curT, peers });
       for (let i = 0; i < evs.length; i++) onEvent(evs[i]);
     }
     if (room) {
-      peers = net.peers();
       const lp = nearestLiving(peers);
       if (!joinDone && lp && net.synced) {
         joinDone = true;
@@ -208,7 +210,7 @@ function frame(nowMs) {
   org.x = Math.round(tmp.x); org.y = Math.round(tmp.y); org.z = Math.round(tmp.z);
 
   // fleet query last: near() results are pooled
-  const all = traffic.near(s, t, 60, 700, listBuf);
+  const all = traffic.near(s, t, 160, 700, listBuf);
   if (running) {
     for (let i = knocked.length - 1; i >= 0; i--) {
       knocked[i].age += dt;
@@ -224,25 +226,33 @@ function frame(nowMs) {
     const speed01 = player.v / player.car.stats.top;
     cockpit.update({ steer: player.steer, speed: player.v, speed01, gas: inp.gas, shake: 0, dt });
     const stacks = player.stacks || 0, boost = Math.max(player.boost, stacks / 5), sp1 = Math.min(speed01, 1); // stacked boosts push v past top
-    fx.update({ speed01: sp1, boost, alive: player.alive, safe: player.safe, biome: road.biome(s).id, steer: player.steer, gas: inp.gas, brake: inp.brake, dt });
+    const draft = player.draft || 0;
+    fx.update({ speed01: sp1, boost, draft, alive: player.alive, safe: player.safe, biome: road.biome(s).id, steer: player.steer, gas: inp.gas, brake: inp.brake, dt });
     audio.update({ speed01: sp1, gas: inp.gas, boost, alive: player.alive, dt });
     // alive: show the running best; dead: crash already stored it, so dist >= best means a new best
     const shownBest = player.alive ? Math.max(best, player.dist) : best;
     let k = 0;
     const row = (name, color, dist, alive, me) => {
       const r = rankPool[k] || (rankPool[k] = {});
-      r.name = name; r.color = color; r.dist = dist; r.alive = alive; r.me = me; ranking[k++] = r;
+      r.name = name; r.color = color; r.dist = dist; r.alive = alive; r.me = me; r.ds = null; ranking[k++] = r;
     };
     row(myName === 'You' ? 'You' : myName + ' (you)', myColor, player.dist, player.alive, true);
-    for (const a of peers) row(a.name, a.color, a.dist, a.alive, false);
-    ranking.length = k; ranking.sort((a, b) => b.dist - a.dist);
+    for (const a of peers) { row(a.name, a.color, a.dist, a.alive, false); rankPool[k - 1].ds = a.alive && !a.stale ? Math.round((a.s - player.s) / 5) * 5 : null; }
+    ranking.length = k;
+    let na = null, nb = null, da = 301, db = 301;
+    for (const a of peers) {
+      if (!a.alive || a.stale) continue;
+      const d = a.s - player.s;
+      if (d >= 0 && d < da) { da = d; na = a; } else if (d < 0 && -d < db) { db = -d; nb = a; }
+    }
+    ranking.sort((a, b) => b.dist - a.dist);
     if (net && net.unreachable && !unreachToast) { unreachToast = true; ui.toast('Could not reach a player (their network blocks direct connections)'); }
     ui.update({ speedKmh: player.v * 3.6, dist: player.dist, best: shownBest, alive: player.alive, ramLeft: player.ramLeft,
-      charge: player.charge, boost: player.boost, stacks, stackT: player.stackT || 0, safe: player.safe, status: net ? net.status : 'alone', room: roomCode, ranking });
+      charge: player.charge, boost: player.boost, stacks, stackT: player.stackT || 0, draft, ahead: fillChip(chipA, na, da), behind: fillChip(chipB, nb, db), safe: player.safe, status: net ? net.status : 'alone', room: roomCode, ranking });
   } else {
     audio.update({ speed01: 0, gas: 0, boost: 0, alive: false, menu: true, dt });
     fx.update({ speed01: 0.3, boost: 0, alive: true, safe: 0, biome: road.biome(s).id, dt });
-    ui.update({ speedKmh: 0, dist: 0, best, alive: true, ramLeft: 0, charge: 0, boost: 0, safe: 0, status: 'alone', room: '', ranking: noPeers });
+    ui.update({ speedKmh: 0, dist: 0, ahead: null, behind: null, best, alive: true, ramLeft: 0, charge: 0, boost: 0, safe: 0, status: 'alone', room: '', ranking: noPeers });
   }
   fx.render();
 }

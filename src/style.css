@@ -47,6 +47,12 @@ html,body{margin:0;height:100%;overflow:hidden;background:#222;font-family:syste
 .dot{width:.7em;height:.7em;border-radius:50%;border:1px solid #fff;flex:none}
 .rn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:9em}
 .rd{font-variant-numeric:tabular-nums}
+.rg{min-width:4em;text-align:right;font-variant-numeric:tabular-nums;opacity:.9}
+.slip{color:#4fd6ff}
+.chip{position:absolute;display:flex;gap:6px;align-items:center;box-sizing:border-box;width:190px;padding:3px 10px;background:rgba(0,0,0,.6);border:2px solid #fff;border-radius:16px;font-size:1rem;font-variant-numeric:tabular-nums}
+.chip.behind{left:69.5%;top:22.5%;transform:translateX(-50%)}
+.chip.ahead{left:50%;top:19.5%;transform:translateX(-50%)}
+.chip .rn{max-width:6em;flex:1}
 .br{position:absolute;right:14px;bottom:12px;text-align:right}
 .stk{margin:0 0 4px auto;width:150px;font-size:.95rem;color:#4fd6ff}
 .stk .pips{display:flex;gap:3px;justify-content:flex-end;margin:2px 0}
