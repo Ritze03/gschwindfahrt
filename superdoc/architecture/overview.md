@@ -18,7 +18,7 @@ input -> `player.step` (uses `road`, `traffic`, shared time `net.time()`) -> eve
 
 All in `src/`, one file each:
 - `config.js` constants; `hash.js` integer hashing; `kit.js` low-poly model helpers
-- `road.js` centre line, biomes, grip; `traffic.js` closed-form traffic
+- `road.js` centre line, biomes, grip; `traffic.js` closed-form traffic; `trucks.js` semi and box truck models, `MODELS`, `UNDER`
 - `player.js` pure movement and collision logic
 - `input.js` keyboard, mouse, pad; `ui.js` menu and HUD
 - `world.js` road, scenery, sky, fog; `fleet.js` traffic and peers; `cockpit.js` interior; `effects.js` camera effects and final render
@@ -34,7 +34,7 @@ Tests are in `test/` (`npm test`, Node's built-in runner).
 
 - Any module's signature or the car stats: [interfaces.md](interfaces.md)
 - Car shapes: `src/cars/<id>.js`; helpers: `src/kit.js`
-- Traffic rules and lane speeds: `src/traffic.js`, `src/config.js`
+- Traffic rules and lane speeds: `src/traffic.js`, `src/config.js`; truck shapes and the drive-under zones: `src/trucks.js`
 - Collision, load, close-call stacks, abilities: [features/driving.md](../features/driving.md), `src/player.js`
 - Rooms, clock, prediction, limits: [features/online.md](../features/online.md), `src/net.js`
 - Test hook for scripted runs: `window.__game` in `src/main.js`

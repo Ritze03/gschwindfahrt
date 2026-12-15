@@ -10,11 +10,11 @@ Metres, seconds, radians. `s` = distance along the road, growing in the player's
 
 - **Everything in (s, x) road coordinates.** Only `s`, `x` (and speeds) go over the network; each browser derives world positions locally from its own road. Far distances stay precise and nothing 3D is ever synced.
 - **Traffic is a closed-form function of seed and shared time.** No state, nothing to sync: every browser asks `traffic.near(s, t, ...)` with the shared `net.time()` and gets the same cars.
-- **Lanes are 4.4 m wide** so there is always a gap between two cars side by side (the widest car is 2.06 m).
+- **Lanes are 3.7 m wide** so the squeeze rule decides who fits between two neighbours: free gap = lane width minus half of each neighbour's hit width (a truck in full, a car at 90%), against 90% of the player's width. Between two cars every player car fits (at most 0.05 m short); between a truck and a medium car (1.8 m or wider) only the Micro fits; between two trucks nothing does. Traffic stands exactly in the lane centre (no jitter) because that margin is only about 2 cm.
 
 ## src/config.js (real)
 
-LANE_W = 4.4; LANES = 5; HALF_ROAD = 11 (guard rails stand at x = -11 and +11); LANE_X = [-8.8,-4.4,0,4.4,8.8]; LANE_V = [-31,-26,24,28,32] (m/s, negative = oncoming); STEP = 1/120; SAFE_TIME = 2; NET_HZ = 15; HIT_SCALE = 0.9 (hitboxes are 90% of the visible size); COLORS = 10 objects {id,name,hex}: red, orange, yellow, green, teal, blue, purple, pink, white, black.
+LANE_W = 3.7; LANES = 5; HALF_ROAD = 9.25 (the guard rail faces stand at x = -9.25 and +9.25; `world.js` derives its markings, rails and gantry from it); LANE_X = [-7.4,-3.7,0,3.7,7.4]; LANE_V = [-31,-26,24,28,32] (m/s, negative = oncoming); STEP = 1/120; SAFE_TIME = 2; NET_HZ = 15; HIT_SCALE = 0.9 (hitboxes are 90% of the visible size); COLORS = 10 objects {id,name,hex}: red, orange, yellow, green, teal, blue, purple, pink, white, black.
 
 ## src/hash.js (real, tested)
 
@@ -31,10 +31,15 @@ Integer-only, identical in every browser (Math.imul, shifts, xor; no Math.sin/po
 - `road.biome(s)` -> `{id:'mountain'|'desert'|'snow'|'city', next:id, mix:0..1}` (mix = blend towards next near a border)
 - `road.grip(s)` -> 1 normally, lower on snow
 
+## src/trucks.js
+
+`TRUCKS = [semi, boxtruck]` (traffic only, never selectable or networked): car-shaped definitions `{id, name, length, height, stats:{width:2.72}, parts(kit)}`; semi length 16 with `under: UNDER`, box truck length 8.5. `MODELS = [...CARS, ...TRUCKS]`: a traffic object's `car` indexes MODELS (0-9 are the cars, 10 semi, 11 box truck); peers and the car picker stay on CARS.
+- `UNDER = {cab:[3.5,8], posts:[-7.2,-5.2], postX:[1.06,1.36]}`: the solid parts of the semi, `u` metres from its centre towards its own front. The cab is solid over the full width, the posts are the rear wheel sets (|x| between postX). Everything else is open underneath (deck at 2.3 m or higher): cars enter from behind between the wheels or from the side and leave sideways before the cab.
+
 ## src/traffic.js
 
-`createTraffic(seed)` -> traffic. Closed form, no state: in lane L a car keeps speed LANE_V[L]; with u = s - LANE_V[L]*t the lane is cut into fixed slots, and hash(seed,L,slot) decides whether the slot has a car, where, which model, colour and small sideways offset (at most 0.1 m). Only + - * / and Math.floor.
-- `traffic.near(s, t, back, ahead, out=[])` -> array of `{id:'lane:slot', lane, s, x, v, dir:1|-1, car:index into CARS, color:index into COLORS, w, l}`
+`createTraffic(seed)` -> traffic. Closed form, no state: in lane L a car keeps speed LANE_V[L]; with u = s - LANE_V[L]*t the lane is cut into fixed slots, and hash(seed,L,slot) decides whether the slot has a vehicle, where, which model and colour. The position inside the slot comes from the vehicle's own length (bumper gap at least 12 m, a 16 m semi fits); about 62 m mean spacing per lane, 20% trucks (half semis), the rest cars evenly. Only + - * / and Math.floor.
+- `traffic.near(s, t, back, ahead, out=[])` -> array of `{id:'lane:slot', lane, s, x, v, dir:1|-1, car:index into MODELS, color:index into COLORS, w, l, large, under}`; `large` = width over 2.4 (both trucks), `under` = semi only (cars may drive below it, see UNDER). w and l come from MODELS; every field is set on reused pool objects too
 
 ## src/player.js
 
@@ -54,7 +59,7 @@ Pure logic, no DOM or three.
 
 ## src/fleet.js
 
-`createFleet(scene, road)` -> `{update({traffic:[...near() results minus gone], knocked:[...], peers:[...], origin:{x,y,z}, dt}), dispose()}`. Draws traffic with InstancedMesh and other players with name tags; instance matrices are relative to a group placed at `origin`.
+`createFleet(scene, road)` -> `{update({traffic:[...near() results minus gone], knocked:[...], peers:[...], origin:{x,y,z}, dt}), dispose()}`. Draws traffic (MODELS) with InstancedMesh, 64 per model and other players with name tags; instance matrices are relative to a group placed at `origin`.
 - knocked item `{id, car, color, s, x, v, dir, ps, pv, side, kind:'ram'|'flip', age}`: the hit car's fields, the player's `s` and `v` at the hit (`ps`, `pv`), the side it is thrown to and seconds since the hit. main.js copies it from `traffic.near()` on the event and drops it after 3 s.
 - `launchArc(age, pv, kind, out)` is exported: the flight of a knocked car from the player's speed at the hit (see the driving page).
 - Lights glow through `glow(material)`, which patches `onBeforeCompile`. `Material.clone` drops that hook, so every material that needs it goes through `glow`, never a clone.

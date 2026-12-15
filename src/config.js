@@ -1,7 +1,7 @@
-export const LANE_W = 4.4;
+export const LANE_W = 3.7;
 export const LANES = 5;
-export const HALF_ROAD = 11;
-export const LANE_X = [-8.8, -4.4, 0, 4.4, 8.8];
+export const HALF_ROAD = 9.25;
+export const LANE_X = [-7.4, -3.7, 0, 3.7, 7.4];
 export const LANE_V = [-31, -26, 24, 28, 32];
 export const STEP = 1 / 120;
 export const SAFE_TIME = 2;

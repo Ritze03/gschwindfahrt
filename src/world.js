@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { strSeed, rand } from './hash.js';
+import { HALF_ROAD, LANE_W, LANE_X } from './config.js';
 
 // Streamed world: 100 m chunks of merged flat-shaded geometry, vertices local to the chunk origin.
 let SEED = strSeed('gschwindfahrt-world'); // per world: set from road.seed in createWorld
-const CH = 100, BACK = 150, AHEAD = 900, HALF = 11;
+const CH = 100, BACK = 150, AHEAD = 900, HALF = HALF_ROAD, LW = LANE_W;
 const COLS = [0.6, 3, 9, 20, 40, 75, 120, 180, 250]; // ground columns, metres beyond the rail
 const NC = COLS.length, NR = 10; // ground rows of 10 m per chunk
 const IDS = ['mountain', 'desert', 'snow', 'city'];
@@ -161,7 +162,7 @@ export function createWorld(scene, road) {
     }
 
     // road surface
-    const RX = [-12.4, -11, -6.6, -2.2, 2.2, 6.6, 11, 12.4];
+    const RX = [-HALF - 1.4, -HALF, -1.5 * LW, -LW / 2, LW / 2, 1.5 * LW, HALF, HALF + 1.4];
     for (let i = 0; i < 20; i++) {
       const s0 = c0 + i * 5, s1 = s0 + 5, w = W[Math.min(NR, Math.round((i * 5 + 2.5) / 10))];
       const base = [0, 0, 0]; for (let j = 0; j < 4; j++) { base[0] += w[j] * RC[j][0]; base[1] += w[j] * RC[j][1]; base[2] += w[j] * RC[j][2]; }
@@ -175,8 +176,8 @@ export function createWorld(scene, road) {
     // lane marks (raised 0.03, polygonOffset in the material)
     const WH = rgb(0xf0f0e8), YE = rgb(0xf2c230);
     const strip = (xc, wd, col) => { for (let i = 0; i < 20; i++) { const s0 = c0 + i * 5, s1 = s0 + 5; quadUp(Lm, P(s0, xc - wd / 2, 0.03), P(s0, xc + wd / 2, 0.03), P(s1, xc + wd / 2, 0.03), P(s1, xc - wd / 2, 0.03), col, 1); } };
-    strip(-10.5, 0.25, WH); strip(10.5, 0.25, WH); strip(-2.35, 0.14, YE); strip(-2.05, 0.14, YE);
-    for (let s = Math.ceil(c0 / 12) * 12; s < c0 + CH; s += 12) for (const xc of [-6.6, 2.2, 6.6]) for (let q = 0; q < 2; q++) {
+    strip(-HALF + 0.5, 0.25, WH); strip(HALF - 0.5, 0.25, WH); strip(-LW / 2 - 0.15, 0.14, YE); strip(-LW / 2 + 0.15, 0.14, YE);
+    for (let s = Math.ceil(c0 / 12) * 12; s < c0 + CH; s += 12) for (const xc of [-1.5 * LW, LW / 2, 1.5 * LW]) for (let q = 0; q < 2; q++) {
       const a = s + q * 2.25, b = a + 2.25, wd = 0.09;
       quadUp(Lm, P(a, xc - wd, 0.03), P(a, xc + wd, 0.03), P(b, xc + wd, 0.03), P(b, xc - wd, 0.03), WH, 1);
     }
@@ -187,15 +188,15 @@ export function createWorld(scene, road) {
     for (const sg of [-1, 1]) {
       for (let i = 0; i < 20; i++) {
         const s0 = c0 + i * 5, s1 = s0 + 5;
-        sweep(Lp, s0, s1, sg * 11.0, sg * 11.2, 0.45, 0.85, RAILC, 0.9 + 0.1 * (i & 1));
-        sweep(Lp, s0, s1, sg * 10.8, sg * 11.2, 0, 0.2, KERB, 1);
+        sweep(Lp, s0, s1, sg * HALF, sg * (HALF + 0.2), 0.45, 0.85, RAILC, 0.9 + 0.1 * (i & 1));
+        sweep(Lp, s0, s1, sg * (HALF - 0.2), sg * (HALF + 0.2), 0, 0.2, KERB, 1);
       }
       for (let s = c0; s < c0 + CH; s += 4) {
-        const p = P(s, sg * 11.38, 0.3);
+        const p = P(s, sg * (HALF + 0.38), 0.3);
         box(Lp, p[0], p[1], p[2], 0.07, 0.65, 0.07, head(s), POSTC, 1);
       }
       for (let s = c0 + 2; s < c0 + CH; s += 8) {
-        const p = P(s, sg * 10.97, 0.66);
+        const p = P(s, sg * (HALF - 0.03), 0.66);
         box(Lw, p[0], p[1], p[2], 0.04, 0.08, 0.12, head(s), sg > 0 ? [1, 1, 0.9] : [1, 0.45, 0.05], 1);
       }
     }
@@ -254,32 +255,32 @@ export function createWorld(scene, road) {
       if (f() < 0.4) box(Lw, p[0], by + hh / 2 + 3, p[2], 0.12, 3, 0.12, h, [1, 0.15, 0.1], 1);
     };
         const neon = (s, sg, q) => {
-      const x = sg * (15 + q * 8), p = P(s, x, 0), h = head(s), col = NEON[Math.floor(q * 40) % 4], yb = 5 + q * 4;
+      const x = sg * (HALF + 4 + q * 8), p = P(s, x, 0), h = head(s), col = NEON[Math.floor(q * 40) % 4], yb = 5 + q * 4;
       box(Lp, p[0], p[1] + yb / 2, p[2], 0.15, yb / 2, 0.15, h, POSTC, 1);
       box(Lp, p[0], p[1] + yb + 1.4, p[2], 3.3, 1.5, 0.1, h, [0.03, 0.03, 0.06], 1);
       const f = [-Math.sin(h), -Math.cos(h)];
       box(Lw, p[0] - f[0] * 0.16, p[1] + yb + 1.4, p[2] - f[1] * 0.16, 3.0, 1.2, 0.04, h, col, 1);
     };
     const lamp = (s, sg) => {
-      const p = P(s, sg * 13.7, 0), h = head(s), co = Math.cos(h), si = Math.sin(h);
+      const p = P(s, sg * (HALF + 2.7), 0), h = head(s), co = Math.cos(h), si = Math.sin(h);
       box(Lp, p[0], p[1] + 3.8, p[2], 0.12, 3.8, 0.12, h, POSTC, 1);
       box(Lp, p[0] - sg * co * 1.0, p[1] + 7.2, p[2] + sg * si * 1.0, 1.1, 0.08, 0.1, h, POSTC, 1);
       box(Lw, p[0] - sg * co * 2.0, p[1] + 7.05, p[2] + sg * si * 2.0, 0.5, 0.06, 0.25, h, rgb(0xffe7a0), 1);
     };
     const gantry = (s) => {
       const h = head(s), f = [-Math.sin(h), -Math.cos(h)];
-      for (const sg of [-1, 1]) { const p = P(s, sg * 13.8, 0); box(Lp, p[0], p[1] + 4.6, p[2], 0.35, 4.6, 0.35, h, POSTC, 1); }
-      const m = P(s, 0, 8.8); box(Lp, m[0], m[1], m[2], 14.1, 0.4, 0.3, h, rgb(0x8c96a2), 1);
-      [-4.4, 4.4].forEach((x, i) => {
+      for (const sg of [-1, 1]) { const p = P(s, sg * (HALF + 2.8), 0); box(Lp, p[0], p[1] + 4.6, p[2], 0.35, 4.6, 0.35, h, POSTC, 1); }
+      const m = P(s, 0, 8.8); box(Lp, m[0], m[1], m[2], HALF + 3.1, 0.4, 0.3, h, rgb(0x8c96a2), 1);
+      [LANE_X[1], LANE_X[3]].forEach((x, i) => {
         const p = P(s, x, 7.6);
         box(Lp, p[0], p[1], p[2], 2.3, 0.8, 0.07, h, i ? rgb(0x1f4fa0) : rgb(0x1f6f4a), 1);
-        for (let j = 0; j < 3; j++) { const q = P(s, x + (j - 1) * 1.3, 7.6); box(Lw, q[0] - f[0] * 0.1, q[1], q[2] - f[1] * 0.1, 0.5, 0.12, 0.02, h, [0.95, 0.95, 0.95], 1); }
+        for (let j = 0; j < 3; j++) { const q = P(s, x + (j - 1) * 1.1, 7.6); box(Lw, q[0] - f[0] * 0.1, q[1], q[2] - f[1] * 0.1, 0.5, 0.12, 0.02, h, [0.95, 0.95, 0.95], 1); }
       });
     };
     const gate = (s) => {
       const h = head(s);
-      for (const sg of [-1, 1]) { const p = P(s, sg * 16.2, 0); box(Lp, p[0], p[1] + 7, p[2], 2.7, 8, 5.5, h, rgb(0x777d88), 0.95); }
-      const m = P(s, 0, 12); box(Lp, m[0], m[1], m[2], 19, 3.5, 5.8, h, rgb(0x6c727d), 1);
+      for (const sg of [-1, 1]) { const p = P(s, sg * (HALF + 5.2), 0); box(Lp, p[0], p[1] + 7, p[2], 2.7, 8, 5.5, h, rgb(0x777d88), 0.95); }
+      const m = P(s, 0, 12); box(Lp, m[0], m[1], m[2], HALF + 7.95, 3.5, 5.8, h, rgb(0x6c727d), 1);
     };
 
     // placement
@@ -288,17 +289,17 @@ export function createWorld(scene, road) {
       for (let k = 0; k < 17; k++) {
         const id = k * 2 + sd, s = c0 + k * 6 + 1 + rr(id, 1) * 4, b = pick(s, rr(id, 2)), q = rr(id, 3), v = rr(id, 4), e = rr(id, 5);
         if (b === 0) {
-          if (q < 0.5) { const sc = 0.8 + v * 0.9; pine(s, sg * (13.4 + 1.7 * sc + e * e * 30), sc, e, false); }
-          else if (q < 0.6) mkRock(s, sg * (14.5 + e * 10), 0.7 + v * 1.4, e, ROCK);
-          else if (q < 0.78) tuft(s, sg * (13.8 + e * 6), GREENS[Math.floor(v * 4)], e);
+          if (q < 0.5) { const sc = 0.8 + v * 0.9; pine(s, sg * (HALF + 2.4 + 1.7 * sc + e * e * 30), sc, e, false); }
+          else if (q < 0.6) mkRock(s, sg * (HALF + 3.5 + e * 10), 0.7 + v * 1.4, e, ROCK);
+          else if (q < 0.78) tuft(s, sg * (HALF + 2.8 + e * 6), GREENS[Math.floor(v * 4)], e);
         } else if (b === 1) {
-          if (q < 0.18) cactus(s, sg * (14 + e * 30), v);
-          else if (q < 0.4) mkRock(s, sg * (14.5 + e * 14), 0.6 + v * 1.8, e, MESA[Math.floor(v * 4)]);
-          else if (q < 0.62) tuft(s, sg * (13.8 + e * 12), rgb(0x9c7a3a), e);
+          if (q < 0.18) cactus(s, sg * (HALF + 3 + e * 30), v);
+          else if (q < 0.4) mkRock(s, sg * (HALF + 3.5 + e * 14), 0.6 + v * 1.8, e, MESA[Math.floor(v * 4)]);
+          else if (q < 0.62) tuft(s, sg * (HALF + 2.8 + e * 12), rgb(0x9c7a3a), e);
         } else if (b === 2) {
-          if (q < 0.5) { const sc = 0.8 + v * 0.9; pine(s, sg * (13.4 + 1.7 * sc + e * e * 30), sc, e, true); }
-          else if (q < 0.6) mkRock(s, sg * (14.5 + e * 10), 0.7 + v, e, rgb(0x9aa5b5));
-          else if (q < 0.75) { const [X, Y, Z] = place(s, sg * (14 + e * 8), 0.3); cone(Lp, X, Y, Z, 1.6, 0.8, 5, WHITE, 0.95, e * 5); }
+          if (q < 0.5) { const sc = 0.8 + v * 0.9; pine(s, sg * (HALF + 2.4 + 1.7 * sc + e * e * 30), sc, e, true); }
+          else if (q < 0.6) mkRock(s, sg * (HALF + 3.5 + e * 10), 0.7 + v, e, rgb(0x9aa5b5));
+          else if (q < 0.75) { const [X, Y, Z] = place(s, sg * (HALF + 3 + e * 8), 0.3); cone(Lp, X, Y, Z, 1.6, 0.8, 5, WHITE, 0.95, e * 5); }
         }
       }
       // far layer every ~20 m
@@ -311,7 +312,7 @@ export function createWorld(scene, road) {
       // city
       for (let k = 0; k < 4; k++) {
         const s = c0 + 12.5 + k * 25, key = k * 8 + sd;
-        if (W[Math.round((s - c0) / 10)][3] > 0.5) building(s, sg, 13.8, 9, 15, 70, key);
+        if (W[Math.round((s - c0) / 10)][3] > 0.5) building(s, sg, HALF + 2.8, 9, 15, 70, key);
         if (W[Math.round((s - c0) / 10)][3] > 0.5) building(s, sg, 38, 12, 25, 100, key + 4);
       }
       for (let k = 0; k < 2; k++) { const s = c0 + 25 + k * 50; if (W[Math.round((s - c0) / 10)][3] > 0.5) building(s, sg, 70, 16, 50, 130, 40 + k * 2 + sd); }
@@ -322,13 +323,13 @@ export function createWorld(scene, road) {
     { const s = c0 + 40 + rr(910, 0) * 50, w0 = W[Math.round((s - c0) / 10)]; if (rr(910, 1) < 0.09 && w0[0] > 0.8) gate(s); }
     for (let k = 0; k < 2; k++) {
       if (rr(920 + k, 0) > 0.6) continue;
-      const s = c0 + 8 + rr(920 + k, 1) * 84, sg = rr(920 + k, 2) < 0.5 ? -1 : 1, p = P(s, sg * 13.7, 0), h = head(s), f = [-Math.sin(h), -Math.cos(h)];
+      const s = c0 + 8 + rr(920 + k, 1) * 84, sg = rr(920 + k, 2) < 0.5 ? -1 : 1, p = P(s, sg * (HALF + 2.7), 0), h = head(s), f = [-Math.sin(h), -Math.cos(h)];
       box(Lp, p[0], p[1] + 1.2, p[2], 0.05, 1.2, 0.05, h, POSTC, 1);
       box(Lp, p[0], p[1] + 2.9, p[2], 0.75, 0.75, 0.04, h, SIGNC[Math.floor(rr(920 + k, 3) * 4)], 1);
       box(Lw, p[0] - f[0] * 0.07, p[1] + 2.9, p[2] - f[1] * 0.07, 0.35, 0.35, 0.02, h, [0.05, 0.05, 0.08], 1);
     }
     { // hectometre post, kilometre post every 1000 m
-      const km = ci % 10 === 0, p = P(c0, 13.6, 0), h = head(c0);
+      const km = ci % 10 === 0, p = P(c0, HALF + 2.6, 0), h = head(c0);
       box(Lp, p[0], p[1] + (km ? 0.9 : 0.55), p[2], km ? 0.22 : 0.12, km ? 0.9 : 0.55, 0.06, h, [0.9, 0.9, 0.9], 1);
       box(Lp, p[0], p[1] + (km ? 1.6 : 0.9), p[2], km ? 0.23 : 0.13, km ? 0.25 : 0.12, 0.07, h, km ? [0.85, 0.1, 0.1] : [0.1, 0.1, 0.1], 1);
     }

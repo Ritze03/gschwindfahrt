@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import kit from './kit.js';
 import { CARS } from './cars/index.js';
+import { MODELS } from './trucks.js';
 import { COLORS } from './config.js';
 
 const CAP = 64;
@@ -50,7 +51,8 @@ if (vc.r > 0.5 && vc.g < 0.03) totalEmissiveRadiance += vc * 0.8;`);
   };
   const detMat = glow(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
   const colors = COLORS.map((c) => new THREE.Color(c.hex));
-  const ent = CARS.map((car) => {
+  // traffic and knocked cars index MODELS (cars, then trucks); peers stay on CARS
+  const ent = MODELS.map((car) => {
     const parts = car.parts(kit);
     const paint = new THREE.InstancedMesh(parts.paint, paintMat, CAP);
     const det = new THREE.InstancedMesh(parts.details, detMat, CAP);
