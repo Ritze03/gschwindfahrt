@@ -31,9 +31,8 @@ export default {
     for (const s of [-1, 1]) {
       d.push(box(0.18, 0.16, 0.06, { x: s * 0.72, y: 0.78, z: -1.95, color: 0xfff1c8 })); // headlights
       d.push(box(0.3, 0.14, 0.06, { x: s * 0.62, y: 0.88, z: 1.94, color: 0xd01818 }));   // tail lights
-      for (const x of [0.2, 0.43]) { // spotlights: octagon from two boxes
-        d.push(box(0.17, 0.17, 0.08, { x: s * x, y: 0.78, z: -1.95, color: 0xfff6d8 }));
-        d.push(box(0.17, 0.17, 0.07, { x: s * x, y: 0.78, z: -1.945, rx: Math.PI / 4, color: 0xfff6d8 }));
+      for (const x of [0.2, 0.43]) { // spotlights: diamond shaped
+        d.push(box(0.14, 0.14, 0.08, { x: s * x, y: 0.78, z: -1.95, rz: Math.PI / 4, color: 0xfff6d8 }));
       }
       d.push(box(0.1, 0.1, 1.5, { x: s * 0.84, y: 0.5, color: STEEL }));  // rub rail
       for (const z of [-0.5, 0, 0.5]) d.push(box(0.04, 0.16, 0.12, { x: s * 0.88, y: 0.5, z, color: 0x30343a }));
