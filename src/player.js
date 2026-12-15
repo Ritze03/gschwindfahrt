@@ -9,6 +9,9 @@ const CORNER_LOSS = 0.15, CORNER_FREE = 6;
 const RAIL_LIMIT = 0.6, RAIL_CRASH_V = 40, RAIL_DRAG = 8, RAIL_GRACE = 0.15;
 const NEAR_GAP = 0.7, RAM_SPEED = 0.85, RAM_REFILL = 2500, FLIP_REFILL = 600, AFTER_HIT_SAFE = 0.3;
 const FORGET = 60;
+const CRASH_RATIO = 1.2;               // only hits above this multiple of the car's speed hurt
+const BUMP_PUSH = 12, BUMP_REPEAT = 0.33, BUMP_FOLLOW = 0.97;  // push-out m/s, event gap s, speed behind a car
+const LOAD_TAU = 0.12, LOAD_SPEED = 0.35, LOAD_TAU_CUT = 0.35, LOAD_WIND_CUT = 0.6;  // braking helps steering
 
 const EV = [];
 const POOL = Array.from({ length: 16 }, () => ({ type: '', id: undefined, side: 0, power: 0 }));
@@ -21,17 +24,38 @@ function emit(type, id, side, power) {
 }
 const hits = [];
 
+// Soft contact with a car that is not much slower than us: resolve along the smaller overlap.
+function bump(st, c, side, rel, reach, dx, reachX, dt, lim) {
+  const oS = reach - Math.abs(rel), oX = reachX - dx;
+  if (oS <= 0 || oX <= 0) return;
+  const closing = st.v - c.v;
+  if (st.bumpT <= 0) { st.bumpT = BUMP_REPEAT; emit('bump', c.id, side, clamp(Math.abs(closing) / 15, 0.05, 1)); }
+  if (oX < oS) {
+    const vin = st.vx * side;
+    const m = Math.min(oX, (BUMP_PUSH + Math.max(0, vin)) * dt);
+    const nx = st.x - side * m;
+    if (Math.abs(nx) <= lim) {
+      st.x = nx;
+      if (vin > 0) st.vx -= vin * 1.2;
+      return;
+    }
+  }
+  const m = Math.min(oS, (BUMP_PUSH + Math.abs(closing)) * dt);
+  if (rel >= 0) { st.s -= m; st.dist -= m; st.v = Math.min(st.v, c.v * BUMP_FOLLOW); }
+  else { st.s += m; st.dist += m; st.v = Math.max(st.v, c.v); }
+}
+
 export function createPlayer(carDef) {
   const st = { s: 0, x: 0, v: 0, vx: 0, steer: 0, alive: true, safe: 0, dist: 0, ramLeft: 0,
     charge: 1, boost: 0, gone: new Map(), car: carDef,
-    seen: new Map(), ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0 };
+    seen: new Map(), ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0 };
   st.ramLeft = carDef.stats.ram;
   return st;
 }
 
 export function spawn(st, { s, x, v }) {
   Object.assign(st, { s, x, v, vx: 0, steer: 0, alive: true, safe: SAFE_TIME, dist: 0,
-    ramLeft: st.car.stats.ram, charge: 1, boost: 0, ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0 });
+    ramLeft: st.car.stats.ram, charge: 1, boost: 0, ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0 });
   st.gone.clear();
   st.seen.clear();
 }
@@ -40,7 +64,7 @@ export function spawn(st, { s, x, v }) {
 export function step(st, input, dt, { road, traffic, t }) {
   EV.length = 0;
   const k = st.car.stats;
-  const sPrev = st.s;
+  const sPrev = st.s, distPrev = st.dist;
 
   if (!st.alive) {
     st.v = Math.max(0, st.v - 25 * dt);
@@ -70,12 +94,15 @@ export function step(st, input, dt, { road, traffic, t }) {
   st.v = Math.max(0, st.v + a * dt);
 
   // Steering
+  st.load += (brake - st.load) * (dt / (LOAD_TAU + dt));
+  const le = st.load * clamp(grip, 0, 1);       // braking benefit, fades with low grip
+  const lk = 1 + LOAD_SPEED * le;
   const sf = Math.min(1, st.v / FULL_STEER_V);
   const cap = WIND_CAP * k.steer;
   // curve > 0 is a left bend, so the push is to the right (+x)
-  const push = clamp(r.curve * st.v * st.v * WIND, -cap, cap) * (k.grip > 1 ? 0.5 : 1);
-  const target = (clamp(input.steer, -1, 1) * k.steer + push) * sf;
-  const tau = TAU / clamp(grip, 0.25, 1);
+  const push = clamp(r.curve * st.v * st.v * WIND, -cap, cap) * (k.grip > 1 ? 0.5 : 1) * (1 - LOAD_WIND_CUT * le);
+  const target = (clamp(input.steer, -1, 1) * k.steer * lk + push) * sf;
+  const tau = TAU * (1 - LOAD_TAU_CUT * le) / clamp(grip, 0.25, 1);
   st.vx += (target - st.vx) * (dt / (tau + dt));
   st.steer += (clamp(input.steer, -1, 1) - st.steer) * Math.min(1, dt / 0.06);
   st.x += st.vx * dt;
@@ -86,6 +113,7 @@ export function step(st, input, dt, { road, traffic, t }) {
   if (st.safe > 0) st.safe = Math.max(0, st.safe - dt);
   st.railT = Math.max(0, st.railT - dt);
   st.scrapeT = Math.max(0, st.scrapeT - dt);
+  st.bumpT = Math.max(0, st.bumpT - dt);
   st.charge = Math.min(1, st.charge + ds / FLIP_REFILL);
   if (st.ramLeft < k.ram) {
     st.ramDist += ds;
@@ -104,13 +132,13 @@ export function step(st, input, dt, { road, traffic, t }) {
     if (k.rail >= 1) {
       st.boost = Math.min(1, st.boost + 0.15 * dt);
       if (st.scrapeT <= 0) { st.scrapeT = 0.1; emit('scrape', undefined, side, clamp(st.v / 100, 0, 1)); }
-    } else if (first && vin > RAIL_LIMIT * k.steer && st.v > RAIL_CRASH_V) {
+    } else if (first && vin > RAIL_LIMIT * k.steer * lk && st.v > RAIL_CRASH_V) {
       st.alive = false;
       emit('crash', undefined, side, clamp(st.v / 100, 0, 1));
       return EV;
     } else {
       st.v = Math.max(0, st.v - RAIL_DRAG * dt);
-      if (st.scrapeT <= 0) { st.scrapeT = 0.1; emit('scrape', undefined, side, clamp(vin / (RAIL_LIMIT * k.steer), 0, 1)); }
+      if (st.scrapeT <= 0) { st.scrapeT = 0.1; emit('scrape', undefined, side, clamp(vin / (RAIL_LIMIT * k.steer * lk), 0, 1)); }
     }
   }
 
@@ -128,6 +156,12 @@ export function step(st, input, dt, { road, traffic, t }) {
       if (st.safe <= 0 && dx < pw + c.w / 2 * HIT_SCALE && Math.min(s0, s1) < reach && Math.max(s0, s1) > -reach) {
         const side = c.x >= st.x ? 1 : -1;
         const closing = st.v - c.v;
+        if (c.dir !== -1 && st.v <= c.v * CRASH_RATIO) {
+          bump(st, c, side, s1, reach, dx, pw + c.w / 2 * HIT_SCALE, dt, lim);
+          st.dist = Math.max(distPrev, st.dist);
+          st.seen.set(c.id, t);
+          continue;
+        }
         if (k.ram > 0 && st.ramLeft > 0) {
           st.ramLeft--; st.gone.set(c.id, t); st.v *= RAM_SPEED; st.safe = AFTER_HIT_SAFE;
           emit('ram', c.id, side, clamp(closing / 130, 0, 1));

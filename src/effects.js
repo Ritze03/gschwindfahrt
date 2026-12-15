@@ -105,6 +105,10 @@ export function createEffects(renderer, scene, camera) {
         impulse = Math.max(impulse, 0.35);
         for (let i = 0; i < 3; i++) emit(side * rnd(0.8, 1), rnd(-0.55, -0.4), -1.2, -side * rnd(0, 0.8), rnd(0.2, 1.5), rnd(5, 10), rnd(0.2, 0.4), 0.014, i % 2 ? 0xffd040 : 0xff8020, 1, 4);
         break;
+      case 'bump':
+        impulse = Math.max(impulse, 0.12 + 0.2 * (ev.power || 0)); kick = Math.max(kick, 1);
+        for (let i = 0; i < 3; i++) emit(side * rnd(0.8, 1), rnd(-0.55, -0.4), -1.2, -side * rnd(0, 0.8), rnd(0.2, 1.5), rnd(5, 10), rnd(0.2, 0.4), 0.014, 0xffd040, 1, 4);
+        break;
       case 'ram': kick = -6; impulse = Math.max(impulse, 0.9); zoomBlur = 1; break;
       case 'flip': kick = 8; impulse = 1; zoomBlur = 1; break;
       case 'crash':

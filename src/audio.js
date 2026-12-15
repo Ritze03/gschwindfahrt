@@ -21,7 +21,7 @@ export function createAudio() {
   let master, musicBus, musicLP, engineBus, fxBus;
   let eng = null, wind = null;
   let nextTime = 0, step = 0, timer = 0;
-  let intensity = 0, survived = 0, alive = true, gear = 0, dip = 0, lastScrape = 0;
+  let intensity = 0, survived = 0, alive = true, gear = 0, dip = 0, lastScrape = 0, lastBump = 0;
   let muted = false;
   try { muted = localStorage.getItem(KEY) === '1'; } catch (e) { /* no storage */ }
 
@@ -216,6 +216,12 @@ export function createAudio() {
         lastScrape = t;
         noise(t, 0.14, 0.16, fxBus, 'bandpass', rnd(2200, 3400), 1500, 8);
         tone(t, 'square', rnd(700, 1100), 500, 0.12, 0.045, fxBus, 3000);
+        break;
+      case 'bump':
+        if (t - lastBump < 0.15) return;
+        lastBump = t;
+        tone(t, 'sine', 110, 55, 0.12, 0.35 + 0.3 * (ev.power || 0), fxBus);
+        noise(t, 0.08, 0.2, fxBus, 'lowpass', 600, 200);
         break;
       case 'ram':
         tone(t, 'sine', 130, 38, 0.4, 1, fxBus);
