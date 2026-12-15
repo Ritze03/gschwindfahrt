@@ -129,7 +129,7 @@ export function createNet({ room, name, car, color }, { joinRoom: injected, now:
   const gate = new SendGate();
   const view = { s: 0, x: 0 };
   let r = null, selfId = '', hiA, locA, clkA, timers = [], unsubs = [], left = false, ready = false, graceUp = false;
-  let lastAlive = null, pending = null, nextReq = 1;
+  let errs = 0, lastAlive = null, pending = null, nextReq = 1;
 
   const setStatus = (st) => { if (net.status !== st && !left) { net.status = st; net.onchange?.(); } };
   const refresh = () => {
@@ -182,7 +182,7 @@ export function createNet({ room, name, car, color }, { joinRoom: injected, now:
       unsubs.push(
         r.onUserJoin((c) => ensure(c.peerId)),
         r.onUserLeave((c) => leavePeer(c.peerId)),
-        r.onError?.(() => {}),
+        r.onError?.(() => { errs++; }),
         hiA.onMessage((m, c) => { const p = ensure(c.peerId), h = cleanHi(m); if (h) Object.assign(p, h); }),
         locA.onMessage((m, c) => {
           const l = decodeLoc(m); if (!l) return; const p = ensure(c.peerId);
@@ -192,7 +192,10 @@ export function createNet({ room, name, car, color }, { joinRoom: injected, now:
       );
       selfId = (await r.getSelf()).peerId;
       timers.push(setInterval(() => { for (const p of peers.values()) requestClock(p); }, 2000));
-      timers.push(setTimeout(() => { graceUp = true; refresh(); }, 4000));
+      timers.push(setTimeout(() => {
+        graceUp = true; refresh();
+        if (errs && !peers.size) { console.warn('net: no connection to any player'); net.unreachable = true; net.onchange?.(); }
+      }, 4000));
       await Promise.race([r.ready, new Promise((ok) => setTimeout(ok, 5000))]);
       ready = true; refresh();
     } catch (e) {

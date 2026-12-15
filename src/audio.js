@@ -228,7 +228,7 @@ export function createAudio() {
   }
 
   // ---- per frame ----
-  function update({ speed01 = 0, gas = 0, boost = 0, alive: a = true, dt = 0.016 } = {}) {
+  function update({ speed01 = 0, gas = 0, boost = 0, alive: a = true, menu = false, dt = 0.016 } = {}) {
     if (!ctx) return;
     const now = ctx.currentTime;
     dt = clamp(dt, 0, 0.1);
@@ -242,8 +242,8 @@ export function createAudio() {
     alive = a;
 
     // crash: duck and muffle the music
-    musicBus.gain.setTargetAtTime(a ? 0.55 : 0.25, now, 0.15);
-    musicLP.frequency.setTargetAtTime(a ? 3500 + layer(5) * 11000 : 380, now, a ? 0.4 : 0.08);
+    musicBus.gain.setTargetAtTime(menu ? 0.07 : a ? 0.55 : 0.25, now, menu ? 0.5 : 0.15);
+    musicLP.frequency.setTargetAtTime(a && !menu ? 3500 + layer(5) * 11000 : 380, now, a ? 0.4 : 0.08);
 
     // engine: 5 gears, quick pitch drop at each shift
     const g = Math.min(4, (speed01 * 5) | 0), f = speed01 * 5 - g;

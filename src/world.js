@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { strSeed, rand } from './hash.js';
 
 // Streamed world: 100 m chunks of merged flat-shaded geometry, vertices local to the chunk origin.
-const SEED = strSeed('gschwindfahrt-world');
+let SEED = strSeed('gschwindfahrt-world'); // per world: set from road.seed in createWorld
 const CH = 100, BACK = 150, AHEAD = 900, HALF = 11;
 const COLS = [0.6, 3, 9, 20, 40, 75, 120, 180, 250]; // ground columns, metres beyond the rail
 const NC = COLS.length, NR = 10; // ground rows of 10 m per chunk
@@ -73,6 +73,7 @@ function rock(L, cx, cy, cz, r, col, k, q) { // squashed jittered octahedron
   for (let i = 0; i < 4; i++) { tri(L, top, ring[i], ring[(i + 1) % 4], col, k, ref); tri(L, bot, ring[i], ring[(i + 1) % 4], col, k, ref); }
 
 }
+function hash32(a, b) { return Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 1, 0xc2b2ae35); }
 function lcg(seed) { let s = seed | 1; return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; }; }
 const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
@@ -94,7 +95,18 @@ function nodeH(rowG, col, sd, w) { // ground height relative to the road, a pure
   return (d <= 3 ? Math.min(h, 0) : h) - 0.35;
 }
 
+// Largest |x| (m) the ground may reach on this side: on the inside of a bend stay well within the radius.
+export function groundReach(curve, sg, far = 1e9) {
+  return sg * curve < 0 ? Math.min(far, 0.8 / Math.max(Math.abs(curve), 1e-9)) : far;
+}
+function colH(h, r, d) { // ground height at row r, distance d beyond the rail
+  let j = 0; while (j < NC - 2 && d > COLS[j + 1]) j++;
+  const tc = clamp01((d - COLS[j]) / (COLS[j + 1] - COLS[j]));
+  return h[r * NC + j] * (1 - tc) + h[r * NC + j + 1] * tc;
+}
+
 export function createWorld(scene, road) {
+  SEED = hash32(strSeed('gschwindfahrt-world'), road.seed | 0);
   const root = new THREE.Group(); scene.add(root);
   const mat = (M, o) => new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, ...o });
   const M = {
@@ -124,16 +136,18 @@ export function createWorld(scene, road) {
     const H = [new Float64Array((NR + 1) * NC), new Float64Array((NR + 1) * NC)];
     for (let sd = 0; sd < 2; sd++) for (let r = 0; r <= NR; r++) for (let c = 0; c < NC; c++) H[sd][r * NC + c] = nodeH(ci * NR + r, c, sd ? 1 : -1, W[r]);
     const gAt = (s, x) => {
-      const sd = x < 0 ? 0 : 1, d = Math.abs(x) - HALF;
+      const sd = x < 0 ? 0 : 1, d = Math.min(Math.abs(x), lim(s, sd ? 1 : -1)) - HALF;
       const r = Math.min(Math.max((s - c0) / 10, 0), NR - 1e-6), r0 = Math.floor(r), tr = r - r0;
-      let j = 0; while (j < NC - 2 && d > COLS[j + 1]) j++;
-      const tc = clamp01((d - COLS[j]) / (COLS[j + 1] - COLS[j])), h = H[sd];
-      const a = h[r0 * NC + j] * (1 - tc) + h[r0 * NC + j + 1] * tc, b = h[(r0 + 1) * NC + j] * (1 - tc) + h[(r0 + 1) * NC + j + 1] * tc;
-      return a * (1 - tr) + b * tr;
+      return colH(H[sd], r0, d) * (1 - tr) + colH(H[sd], r0 + 1, d) * tr;
     };
+    const lim = (s, sg) => Math.max(HALF + COLS[0], groundReach(road.at(s).curve, sg));
     for (let sd = 0; sd < 2; sd++) {
       const sg = sd ? 1 : -1, V = [];
-      for (let r = 0; r <= NR; r++) { V.push([]); for (let c = 0; c < NC; c++) V[r].push(P(c0 + r * 10, sg * (HALF + COLS[c]), H[sd][r * NC + c])); }
+      for (let r = 0; r <= NR; r++) {
+        V.push([]);
+        const reach = lim(c0 + r * 10, sg) - HALF; // columns beyond it collapse onto it, so the ground never folds over the road
+        for (let c = 0; c < NC; c++) { const d = Math.min(COLS[c], reach); V[r].push(P(c0 + r * 10, sg * (HALF + d), d < COLS[c] ? colH(H[sd], r, d) : H[sd][r * NC + c])); }
+      }
       for (let r = 0; r < NR; r++) for (let c = 0; c < NC - 1; c++) {
         const w = W[r], hq = (H[sd][r * NC + c] + H[sd][r * NC + c + 1]) * 0.5;
         let col = [0, 0, 0];
@@ -187,7 +201,7 @@ export function createWorld(scene, road) {
     }
 
     // props
-    const place = (s, x, sink = 0.3) => { const p = P(s, x, gAt(s, x) - sink); return [p[0], p[1], p[2], head(s)]; };
+    const place = (s, x, sink = 0.3) => { x = Math.sign(x) * Math.min(Math.abs(x), lim(s, Math.sign(x))); const p = P(s, x, gAt(s, x) - sink); return [p[0], p[1], p[2], head(s)]; };
     const pine = (s, x, sc, q, snowy) => {
       const [X, Y, Z] = place(s, x), col = (snowy ? FIRS : GREENS)[Math.floor(q * 7) % (snowy ? 3 : 4)];
       box(Lp, X, Y + 0.7 * sc, Z, 0.22 * sc, 0.7 * sc, 0.22 * sc, 0, TRUNK, 1);
@@ -217,15 +231,23 @@ export function createWorld(scene, road) {
       cone(Lp, X, Y, Z, rad, hh, 7, rgb(0x7d838e), 0.9 + 0.2 * q, q * 2, jit);
       cone(Lp, X, Y + hh * 0.62, Z, rad * 0.38 * 1.06, hh * 0.38, 7, WHITE, 1, q * 2, jit);
     };
-    const windows = (bx, by, bz, hx, hy, hz, h, sg, f) => { // lit windows on the road-facing and the viewer-facing wall
+    const windows = (bx, by, bz, hx, hy, hz, h, sg, f) => { // lit window strips (runs of lit windows merged) on the road-facing and the viewer-facing wall
       const co = Math.cos(h), si = Math.sin(h), R = [co, -si], F = [-si, -co];
-      const win = (cx, cz, ux, uz, nx, nz, y, col) => { // window quad centred (cx,y,cz), spanning (ux,uz) horizontally
-        const a = [cx - ux * 0.65 + nx * 0.06, y - 0.9, cz - uz * 0.65 + nz * 0.06], b = [cx + ux * 0.65 + nx * 0.06, y - 0.9, cz + uz * 0.65 + nz * 0.06];
+      const strip = (cx, cz, ux, uz, nx, nz, u0, u1, y, col) => { // from u0 to u1 along (ux,uz), normal (nx,nz) points out
+        const a = [cx + ux * u0 + nx * 0.06, y - 0.9, cz + uz * u0 + nz * 0.06], b = [cx + ux * u1 + nx * 0.06, y - 0.9, cz + uz * u1 + nz * 0.06];
         quad(Lw, a, b, [b[0], y + 0.9, b[2]], [a[0], y + 0.9, a[2]], col, 1, [cx - nx, y, cz - nz]);
       };
+      const wall = (cx, cz, ux, uz, nx, nz, half, y) => {
+        let u0 = null, last = 0, col = null;
+        for (let u = -half + 1.6; u <= half - 1.6; u += 2.6) {
+          if (f() < 0.55) { if (u0 === null) { u0 = u; col = WIN[Math.floor(f() * 4)]; } last = u; }
+          else if (u0 !== null) { strip(cx, cz, ux, uz, nx, nz, u0 - 0.65, last + 0.65, y, col); u0 = null; }
+        }
+        if (u0 !== null) strip(cx, cz, ux, uz, nx, nz, u0 - 0.65, last + 0.65, y, col);
+      };
       for (let y = 2.5; y < hy * 2 - 1.5; y += 3.4) {
-        for (let u = -hz + 1.6; u <= hz - 1.6; u += 2.6) if (f() < 0.55) win(bx - sg * R[0] * hx + F[0] * u, bz - sg * R[1] * hx + F[1] * u, F[0], F[1], -sg * R[0], -sg * R[1], by - hy + y, WIN[Math.floor(f() * 4)]);
-        for (let u = -hx + 1.6; u <= hx - 1.6; u += 2.6) if (f() < 0.55) win(bx - F[0] * hz + R[0] * u, bz - F[1] * hz + R[1] * u, R[0], R[1], -F[0], -F[1], by - hy + y, WIN[Math.floor(f() * 4)]);
+        wall(bx - sg * R[0] * hx, bz - sg * R[1] * hx, F[0], F[1], -sg * R[0], -sg * R[1], hz, by - hy + y);
+        wall(bx - F[0] * hz, bz - F[1] * hz, R[0], R[1], -F[0], -F[1], hx, by - hy + y);
       }
     };
     const building = (s, sg, x0, hxMax, hMin, hMax, key) => {
@@ -236,8 +258,7 @@ export function createWorld(scene, road) {
       windows(p[0], by, p[2], hx, hh / 2, hz, h, sg, f);
       if (f() < 0.4) box(Lw, p[0], by + hh / 2 + 3, p[2], 0.12, 3, 0.12, h, [1, 0.15, 0.1], 1);
     };
-    const hash32 = (a, b) => Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 1, 0xc2b2ae35);
-    const neon = (s, sg, q) => {
+        const neon = (s, sg, q) => {
       const x = sg * (15 + q * 8), p = P(s, x, 0), h = head(s), col = NEON[Math.floor(q * 40) % 4], yb = 5 + q * 4;
       box(Lp, p[0], p[1] + yb / 2, p[2], 0.15, yb / 2, 0.15, h, POSTC, 1);
       box(Lp, p[0], p[1] + yb + 1.4, p[2], 3.3, 1.5, 0.1, h, [0.03, 0.03, 0.06], 1);
@@ -371,7 +392,7 @@ export function createWorld(scene, road) {
     const lo = Math.floor((s - BACK) / CH), hi = Math.floor((s + AHEAD) / CH);
     for (const [ci, g] of chunks) if (ci < lo || ci > hi) { root.remove(g); g.children.forEach((m) => m.geometry.dispose()); chunks.delete(ci); }
     let missing = 0; for (let ci = lo; ci <= hi; ci++) if (!chunks.has(ci)) missing++;
-    let budget = missing > (hi - lo + 1) / 2 ? 999 : 2;
+    let budget = missing > (hi - lo + 1) / 2 ? 999 : 1; // first fill at once, then one chunk per frame
     const mid = Math.min(hi, Math.max(lo, Math.floor(s / CH)));
     for (let d = 0; d <= hi - lo && budget > 0; d++) for (const ci of d ? [mid + d, mid - d] : [mid]) {
       if (ci < lo || ci > hi || chunks.has(ci) || budget <= 0) continue;
@@ -380,7 +401,7 @@ export function createWorld(scene, road) {
     // atmosphere
     const b = road.biome(s), A = BIOME[b.id], B2 = BIOME[b.next], m = b.mix;
     const mx = (k) => A[k] + (B2[k] - A[k]) * m;
-    fog.color.copy(A.fog).lerp(B2.fog, m); fog.near = mx('fogN'); fog.far = Math.min(mx('fogF'), 830);
+    fog.color.copy(A.fog).lerp(B2.fog, m); fog.near = mx('fogN'); fog.far = Math.min(mx('fogF'), 680); // traffic ends at 700 m: cars are fully fogged before they pop in
     scene.background.copy(fog.color);
     lerpKey(skyU.top.value, 'skyTop', A, B2, m); lerpKey(skyU.bot.value, 'fog', A, B2, m);
     hemi.color.copy(A.hemiS).lerp(B2.hemiS, m); hemi.groundColor.copy(A.hemiG).lerp(B2.hemiG, m); hemi.intensity = mx('hemiI');

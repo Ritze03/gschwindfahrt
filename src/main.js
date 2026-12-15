@@ -16,6 +16,7 @@ import { createAudio } from './audio.js';
 import { createNet } from './net.js';
 import { createUI } from './ui.js';
 
+const SOLO_V = 45;
 const BEST_KEY = 'gschwindfahrt.best';
 const rnd32 = () => (Math.random() * 4294967296) >>> 0;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -32,9 +33,9 @@ let road, traffic, world, fleet;
 let net = null, room = false, roomCode = '', running = false;
 let player = createPlayer(CARS[0]);
 let soloSeed = rnd32(), soloT = 0, menuT = 0, menuS = 0;
-let best = 0;
+let best = 0, myColor = 0, myName = 'You';
 try { best = +localStorage.getItem(BEST_KEY) || 0; } catch (e) { /* no storage */ }
-let saved = best, crashAt = 0, crashS = 0, startedAt = 0, joinDone = false, farToast = false;
+let saved = best, crashAt = 0, crashS = 0, startedAt = 0, joinDone = false, farToast = false, unreachToast = false;
 const knocked = [], nearBuf = [], listBuf = [], rankPool = [], ranking = [], noPeers = [];
 const game = { auto: null, get player() { return player; }, get net() { return net; }, get traffic() { return traffic; }, get road() { return road; } };
 window.__game = game;
@@ -61,17 +62,31 @@ const ui = createUI(document.getElementById('ui'), {
     roomCode = room ? o.room.trim() : '';
     if (room) { build(strSeed(roomCode.toLowerCase())); net = createNet({ room: roomCode, name: o.name, car: o.car, color: o.color }); }
     else { soloSeed = rnd32(); build(soloSeed); }
+    myColor = o.color; myName = (o.name || '').trim() || 'You';
     player = createPlayer(CARS[o.car]);
-    spawn(player, { s: 0, x: LANE_X[2], v: 25 });
+    spawnSolo();
     cockpit.setCar(player.car, COLORS[o.color].hex);
     cockpit.setVisible(true);
-    knocked.length = 0; soloT = 0; acc = 0; joinDone = false; farToast = false;
+    knocked.length = 0; soloT = 0; acc = 0; joinDone = false; farToast = false; unreachToast = false;
     startedAt = performance.now() / 1000;
     running = true; ui.showHud(); audio.resume();
   },
   onMenu() { goMenu(); },
   onMute() { audio.setMuted(!audio.muted); },
 });
+
+// Lane that is freest when the 2 s of safety end (traffic is a pure function of s and t)
+function pickLane(s0, v, t) {
+  const cars = traffic.near(s0 + v * SAFE_TIME, t + SAFE_TIME, 40, 40, nearBuf);
+  let lane = 2, free = -1;
+  for (let L = 2; L < 5; L++) {
+    let m = 1e9;
+    for (let i = 0; i < cars.length; i++) if (cars[i].lane === L) m = Math.min(m, Math.abs(cars[i].s - s0 - v * SAFE_TIME));
+    if (m > free) { free = m; lane = L; }
+  }
+  return lane;
+}
+function spawnSolo() { spawn(player, { s: 0, x: LANE_X[pickLane(0, SOLO_V, 0)], v: SOLO_V }); }
 
 function goMenu() {
   saveBest(); leaveNet(); room = false; roomCode = ''; running = false; knocked.length = 0;
@@ -86,7 +101,7 @@ addEventListener('resize', onResize); onResize();
 function reenter(fromS) {
   saveBest();
   knocked.length = 0;
-  if (!room) { soloT = 0; spawn(player, { s: 0, x: LANE_X[2], v: 25 }); return; }
+  if (!room) { soloT = 0; spawnSolo(); return; }
   const t = net.time(), peers = net.peers();
   let bp = null, bscore = -Infinity;
   for (const a of peers) {
@@ -98,14 +113,7 @@ function reenter(fromS) {
   }
   if (!bp) { spawn(player, { s: fromS, x: LANE_X[2], v: 25 }); return; }
   const s0 = bp.s - 12;
-  const cars = traffic.near(s0, t, 60, 100, nearBuf);
-  let lane = 2, free = -1;
-  for (let L = 2; L < 5; L++) {
-    let m = 1e9;
-    for (let i = 0; i < cars.length; i++) if (cars[i].lane === L) m = Math.min(m, Math.abs(cars[i].s - s0));
-    if (m > free) { free = m; lane = L; }
-  }
-  spawn(player, { s: s0, x: LANE_X[lane], v: bp.v });
+  spawn(player, { s: s0, x: LANE_X[pickLane(s0, bp.v, t)], v: bp.v });
 }
 
 function nearestLiving(peers) {
@@ -158,7 +166,8 @@ function frame(nowMs) {
     const tf = room ? net.time() : 0;
     while (acc >= STEP) {
       acc -= STEP;
-      curT = room ? tf - acc : (soloT += STEP);
+      curT = room ? tf - acc - STEP : soloT; // time at the start of the step
+      if (!room) soloT += STEP;
       const evs = step(player, inp, STEP, { road, traffic, t: curT });
       for (let i = 0; i < evs.length; i++) onEvent(evs[i]);
     }
@@ -205,7 +214,7 @@ function frame(nowMs) {
   if (running) {
     const speed01 = player.v / player.car.stats.top;
     cockpit.update({ steer: player.steer, speed: player.v, speed01, gas: inp.gas, shake: 0, dt });
-    fx.update({ speed01, boost: player.boost, alive: player.alive, safe: player.safe, biome: road.biome(s).id, dt });
+    fx.update({ speed01, boost: player.boost, alive: player.alive, safe: player.safe, biome: road.biome(s).id, steer: player.steer, gas: inp.gas, brake: inp.brake, dt });
     audio.update({ speed01, gas: inp.gas, boost: player.boost, alive: player.alive, dt });
     // alive: show the running best; dead: crash already stored it, so dist >= best means a new best
     const shownBest = player.alive ? Math.max(best, player.dist) : best;
@@ -214,12 +223,14 @@ function frame(nowMs) {
       const r = rankPool[k] || (rankPool[k] = {});
       r.name = name; r.color = color; r.dist = dist; r.alive = alive; r.me = me; ranking[k++] = r;
     };
-    row('You', 0, player.dist, player.alive, true);
+    row(myName === 'You' ? 'You' : myName + ' (you)', myColor, player.dist, player.alive, true);
     for (const a of peers) row(a.name, a.color, a.dist, a.alive, false);
     ranking.length = k; ranking.sort((a, b) => b.dist - a.dist);
+    if (net && net.unreachable && !unreachToast) { unreachToast = true; ui.toast('Could not reach a player (their network blocks direct connections)'); }
     ui.update({ speedKmh: player.v * 3.6, dist: player.dist, best: shownBest, alive: player.alive, ramLeft: player.ramLeft,
       charge: player.charge, boost: player.boost, safe: player.safe, status: net ? net.status : 'alone', room: roomCode, ranking });
   } else {
+    audio.update({ speed01: 0, gas: 0, boost: 0, alive: false, menu: true, dt });
     fx.update({ speed01: 0.3, boost: 0, alive: true, safe: 0, biome: road.biome(s).id, dt });
     ui.update({ speedKmh: 0, dist: 0, best, alive: true, ramLeft: 0, charge: 0, boost: 0, safe: 0, status: 'alone', room: '', ranking: noPeers });
   }
