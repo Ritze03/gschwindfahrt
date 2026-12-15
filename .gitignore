@@ -1,0 +1,6 @@
+.claude/teamlead/
+.claude/worktrees/
+.claude/local/
+.tl-scratch/
+node_modules/
+dist/
