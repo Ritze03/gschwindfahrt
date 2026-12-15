@@ -212,3 +212,199 @@ test('events array is reused', () => {
   const b = step(st, gasIn, STEP, { ...env, t: 0 });
   assert.equal(a, b);
 });
+
+// a same-direction car moving at v, as a pure function of time
+const mov = (s0, v, x = 0, id = 'a') => ({ near: (s, t) => [{ id, lane: 2, s: s0 + v * t, x, v, dir: 1, w: 1.8, l: 4.2 }] });
+
+test('same-direction hit: 15% faster bumps, 30% faster crashes', () => {
+  const a = make("coupe", { v: 28.75 });
+  const ea = run(a, idle, 1, { road: road(), traffic: mov(6, 25) });
+  assert.ok(a.alive && ea.some((e) => e.type === 'bump') && !ea.some((e) => e.type === 'crash'));
+  const b = make('coupe', { v: 32.5 });
+  run(b, idle, 1, { road: road(), traffic: mov(10, 25) });
+  assert.equal(b.alive, false);
+});
+
+test('oncoming always crashes, even standing still', () => {
+  const st = make('coupe', { v: 0 });
+  const tr = { near: (s, t) => [{ id: 'o', s: 20 - 26 * t, x: 0, v: -26, dir: -1, w: 1.8, l: 4.2 }] };
+  run(st, idle, 2, { road: road(), traffic: tr });
+  assert.equal(st.alive, false);
+});
+
+test('leaning on a car with full gas for 5 s is stable behind it', () => {
+  const st = make('supercar', { v: 25 });
+  const ev = run(st, gasIn, 5, { road: road(), traffic: mov(4.3, 25) });
+  assert.ok(st.alive && Number.isFinite(st.s));
+  const c = 4.3 + 25 * 5;
+  const gap = c - st.s, min = (4.2 / 2 + st.car.length / 2) * 0.9;
+  assert.ok(gap > min - 0.35 && gap < min + 3, `gap ${gap} min ${min}`);
+  assert.ok(ev.filter((e) => e.type === 'bump').length <= 17);
+  assert.equal(ev.filter((e) => e.type === 'crash' || e.type === 'ram').length, 0);
+});
+
+test('side contact at equal speed pushes out; two cars do not stick or NaN', () => {
+  const st = make('coupe', { v: 25 });
+  const ev = run(st, { steer: 1, gas: 0, brake: 0 }, 1.5, { road: road(), traffic: mov(0, 25, 1.5) });
+  assert.ok(st.alive && ev.some((e) => e.type === 'bump'));
+  assert.ok(Math.abs(st.x - 1.5) >= (1.8 + st.car.stats.width) / 2 * 0.9 - 0.3, st.x);
+  const two = { near: (s, t) => [{ id: 'a', s: 20 + 25 * t, x: 0, v: 25, dir: 1, w: 1.8, l: 4.2 }, { id: 'b', s: 12 + 25 * t, x: 2.2, v: 25, dir: 1, w: 1.8, l: 4.2 }] };
+  const d = make('coupe', { v: 25 });
+  run(d, gasIn, 5, { road: road(), traffic: two });
+  for (const k of ['s', 'x', 'v', 'vx', 'dist']) assert.ok(Number.isFinite(d[k]), k);
+});
+
+test('hit from behind while slow or standing is a bump, carried along', () => {
+  const st = make('coupe', { v: 0 });
+  const ev = run(st, idle, 2, { road: road(), traffic: mov(-10, 25) });
+  assert.ok(st.alive && ev.some((e) => e.type === 'bump'));
+  assert.ok(st.v >= 24.9, st.v);
+});
+
+test('bump costs no ram charge and no flip charge, no near boost', () => {
+  const v = make('van', { v: 28 });
+  run(v, gasIn, 0.6, { road: road(), traffic: mov(20, 25) });
+  assert.equal(v.ramLeft, 3); assert.equal(v.boost, 0);
+  const w = make('wedge', { v: 28 });
+  run(w, gasIn, 0.6, { road: road(), traffic: mov(20, 25) });
+  assert.equal(w.charge, 1); assert.ok(w.alive);
+});
+
+test('safety ending inside a car at similar speed does not crash', () => {
+  const st = make('coupe', { v: 25 });
+  st.safe = 0.5;
+  run(st, { steer: 0, gas: 0, brake: 0 }, 1.5, { road: road(), traffic: mov(1, 25) });
+  assert.ok(st.alive);
+});
+
+test('dist never decreases', () => {
+  const st = make('coupe', { v: 25 });
+  let last = 0;
+  for (let i = 0; i < 600; i++) { step(st, gasIn, STEP, { road: road(), traffic: mov(30, 25), t: i * STEP }); assert.ok(st.dist >= last); last = st.dist; }
+});
+
+test('braking speeds up a lane change (and in a bend)', () => {
+  const time = (brake, curve) => {
+    const st = make('coupe', { v: 50 }); st.safe = 0;
+    const x0 = st.x;
+    for (let i = 0; i < 400; i++) {
+      step(st, { steer: -1, gas: 0, brake }, STEP, { road: road(curve), traffic: none, t: i * STEP });
+      if (Math.abs(st.x - x0) >= 3.5) return i * STEP;
+    }
+    return 99;
+  };
+  const warm = (brake, curve) => { // brake already applied for a second
+    const st = make('coupe', { v: 70 }); st.safe = 0;
+    run(st, { steer: 0, gas: 0, brake }, 0.4, { road: road(curve), traffic: none });
+    const x0 = st.x;
+    for (let i = 0; i < 400; i++) {
+      step(st, { steer: -1, gas: 0, brake }, STEP, { road: road(curve), traffic: none, t: i * STEP });
+      if (Math.abs(st.x - x0) >= 3.5) return i * STEP;
+    }
+    return 99;
+  };
+  const a = warm(0, 0), b = warm(1, 0), c = warm(0, 1 / 200), d = warm(1, 1 / 200);
+  console.log(`lane change 3.5 m: no brake ${a.toFixed(2)} s, brake ${b.toFixed(2)} s; bend ${c.toFixed(2)} vs ${d.toFixed(2)}`);
+  assert.ok(b < a * 0.92 && d < c * 0.92 && time(1, 0) < time(0, 0));
+});
+
+test('random inputs for 60 s keep every state value finite', () => {
+  const st = make('supercar', { v: 30 });
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const tr = { near: (s, t) => [0, 1, 2].map((i) => ({ id: 'c' + i, s: 40 * i + 28 * t, x: (i - 1) * 3, v: 28, dir: 1, w: 1.8, l: 4.2 })) };
+  let inp = { steer: 0, gas: 1, brake: 0 };
+  for (let i = 0; i < 60 * 120; i++) {
+    if (i % 30 === 0) inp = { steer: rnd() * 2 - 1, gas: rnd(), brake: rnd() < 0.3 ? 1 : 0 };
+    step(st, inp, STEP, { road: road(0.004 * Math.sin(i / 500)), traffic: tr, t: i * STEP });
+    if (!st.alive) spawn(st, { s: st.s, x: 0, v: 30 });
+    for (const k of ['s', 'x', 'v', 'vx', 'dist', 'load', 'boost', 'steer']) assert.ok(Number.isFinite(st[k]), k);
+    assert.ok(st.v >= 0);
+  }
+});
+
+// impact model: a graze or scrape below the limit, a crash above it
+const cars = (list) => ({ near: (s, t) => list.map((c, i) => ({ id: 'k' + i, lane: 2, dir: c.v < 0 ? -1 : 1, w: 1.8, l: 4.2, ...c, s: c.s + c.v * t })) });
+function watch(st, input, secs, traffic) {
+  const n = Math.round(secs / STEP); let through = false;
+  for (let i = 0; i < n && st.alive; i++) {
+    step(st, input, STEP, { road: road(), traffic, t: i * STEP });
+    for (const c of traffic.near(st.s, i * STEP)) if (Math.abs(c.x - st.x) < 0.6 && Math.abs(c.s - st.s) < 1.2) through = true;
+  }
+  return through;
+}
+
+test('squeezing between two cars 0.2 m too narrow at 80 m/s survives and slows', () => {
+  const st = make('coupe', { v: 80 });
+  const tr = cars([{ s: 60, x: -1.52, v: 25 }, { s: 60, x: 1.52, v: 25 }]);
+  const through = watch(st, idle, 1.5, tr);
+  assert.ok(st.alive && !through && st.v < 80 * 0.9 && st.v > 20, `v ${st.v}`);
+  assert.ok(st.x > -0.3 && st.x < 0.3);
+});
+
+test('corner clip: 0.3 m at +35 m/s is a graze, 1 m overlap crashes', () => {
+  const clip = (ov) => {
+    const st = make('coupe', { v: 58 });
+    const ev = run(st, idle, 1, { road: road(), traffic: cars([{ s: 25, x: 1.62 - ov, v: 25 }]) });
+    return { st, ev };
+  };
+  const a = clip(0.3);
+  assert.ok(a.st.alive && a.ev.some((e) => e.type === 'bump') && a.st.v < 58);
+  assert.ok(clip(1).st.alive === false);
+});
+
+test('side: full-lock slam crashes, gentle drift scrapes, whatever the speed', () => {
+  const side = (steer, gas) => {
+    const st = make('coupe', { v: 25, x: -3.5 });
+    const ev = run(st, { steer, gas, brake: 0 }, 1.5, { road: road(), traffic: cars([{ s: 0, x: 0, v: 25 }]) });
+    return { st, ev };
+  };
+  assert.equal(side(1, 0).st.alive, false);
+  const d = side(0.3, 0);
+  assert.ok(d.st.alive && d.ev.some((e) => e.type === 'bump'));
+});
+
+test('oncoming: square hit crashes, corner touch only grazes', () => {
+  const hit = (x) => {
+    const st = make('coupe', { v: 40 });
+    run(st, idle, 2, { road: road(), traffic: cars([{ s: 80, x, v: -26 }]) });
+    return st;
+  };
+  assert.equal(hit(0).alive, false);
+  assert.ok(hit(1.52).alive);
+});
+
+// corner clips: same outcome kind for every sub-step offset, bounded speed loss, no stop dead
+test('corner clips 0.1-0.3 m at 60/80/95 m/s: same outcome for all offsets, loss under 25%', () => {
+  for (const v0 of [60, 80, 95]) for (const dir of [1, -1]) for (const ov of [0.1, 0.2, 0.3]) {
+    const cv = dir > 0 ? 25 : -26;
+    const speedDiff = v0 - cv, q = (ov / 1.62 / 0.5) ** 2;
+    if (speedDiff * q > 0.19 * Math.abs(cv)) continue;        // would be a legitimate crash
+    const kinds = new Set();
+    for (let o = 0; o < 20; o++) {
+      const st = make('coupe', { v: v0 });
+      const tr = cars([{ s: 30 + o * (v0 - cv) * STEP / 20, x: 1.62 - ov, v: cv }]);
+      let minV = v0;
+      const n = Math.round(1.2 / STEP);
+      for (let i = 0; i < n && st.alive; i++) {
+        step(st, { steer: 0, gas: 1, brake: 0 }, STEP, { road: road(), traffic: tr, t: i * STEP });
+        assert.ok(st.v >= 0);
+        minV = Math.min(minV, st.v);
+      }
+      kinds.add(st.alive);
+      assert.ok(minV > v0 * 0.75 - 1, `${v0} dir ${dir} ov ${ov} off ${o}: ${minV}`);
+    }
+    assert.equal(kinds.size, 1, `${v0} dir ${dir} ov ${ov}`);
+  }
+});
+
+test('squeeze between cars: 0.2 m too narrow survives above 60 m/s, 1 m too narrow crashes', () => {
+  for (const second of [25, -26]) for (const [narrow, ok] of [[0.2, true], [1, false]]) {
+    const st = make('coupe', { v: 80 });
+    const d = 1.62 - narrow / 2;
+    const tr = cars([{ s: 60, x: -d, v: 25 }, { s: 60, x: d, v: second }]);
+    let minV = 80;
+    for (let i = 0; i < 240 && st.alive; i++) { step(st, gasIn, STEP, { road: road(), traffic: tr, t: i * STEP }); minV = Math.min(minV, st.v); }
+    assert.equal(st.alive, ok, `${second} ${narrow}`);
+    if (ok) assert.ok(minV > 60, `${second} minV ${minV}`);
+  }
+});

@@ -1,6 +1,6 @@
 // All sound is synthesised with WebAudio. Nothing is created before resume().
 const BPM = 128, STEP = 60 / BPM / 4, AHEAD = 0.15, MAX_LIVE = 90;
-const KEY = 'gschwindfahrt.muted';
+const KEY = 'gschwindfahrt.muted', VKEY = 'gschwindfahrt.volume';
 const hz = (m) => 440 * 2 ** ((m - 69) / 12);
 const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -21,11 +21,16 @@ export function createAudio() {
   let master, musicBus, musicLP, engineBus, fxBus;
   let eng = null, wind = null;
   let nextTime = 0, step = 0, timer = 0;
-  let intensity = 0, survived = 0, alive = true, gear = 0, dip = 0, lastScrape = 0;
+  let intensity = 0, survived = 0, alive = true, gear = 0, dip = 0, lastScrape = 0, lastBump = 0;
   let muted = false;
   try { muted = localStorage.getItem(KEY) === '1'; } catch (e) { /* no storage */ }
 
-  const level = () => (muted ? 0 : 0.8);
+  let volume = 0.8;
+  try {
+    const sv = localStorage.getItem(VKEY);
+    if (sv !== null && sv !== '' && Number.isFinite(+sv)) volume = Math.min(1, Math.max(0, +sv));
+  } catch (e) { /* no storage */ }
+  const level = () => (muted ? 0 : volume * volume / 0.8);  // 0.8 at the default
   const layer = (k) => clamp((intensity - (k - 1) * 0.2) / 0.15); // layers 1..5 fade in
 
   function done(nodes) {
@@ -217,6 +222,12 @@ export function createAudio() {
         noise(t, 0.14, 0.16, fxBus, 'bandpass', rnd(2200, 3400), 1500, 8);
         tone(t, 'square', rnd(700, 1100), 500, 0.12, 0.045, fxBus, 3000);
         break;
+      case 'bump':
+        if (t - lastBump < 0.15) return;
+        lastBump = t;
+        tone(t, 'sine', 110, 55, 0.12, 0.35 + 0.3 * (ev.power || 0), fxBus);
+        noise(t, 0.08, 0.2, fxBus, 'lowpass', 600, 200);
+        break;
       case 'ram':
         tone(t, 'sine', 130, 38, 0.4, 1, fxBus);
         noise(t, 0.3, 0.6, fxBus, 'lowpass', 900, 150);
@@ -263,6 +274,15 @@ export function createAudio() {
     wind.g.gain.setTargetAtTime(0.45 * w3, now, 0.15);
   }
 
+  function setVolume(v) {
+    v = +v;
+    if (!Number.isFinite(v)) return;
+    volume = Math.min(1, Math.max(0, v)); api.volume = volume;
+    try { localStorage.setItem(VKEY, String(volume)); } catch (e) { /* ignore */ }
+    if (volume > 0 && muted) setMuted(false);
+    else if (ctx) master.gain.setTargetAtTime(level(), ctx.currentTime, 0.015);
+  }
+
   function setMuted(m) {
     muted = !!m; api.muted = muted;
     try { localStorage.setItem(KEY, muted ? '1' : '0'); } catch (e) { /* ignore */ }
@@ -274,6 +294,6 @@ export function createAudio() {
     if (ctx && ctx.state === 'suspended') { try { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ignore */ } }
   }
 
-  const api = { muted, resume, update, event, setMuted };
+  const api = { muted, volume, resume, update, event, setMuted, setVolume };
   return api;
 }

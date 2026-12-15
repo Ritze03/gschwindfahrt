@@ -14,11 +14,11 @@ const FRAG = `
 uniform sampler2D tDiffuse; uniform float uBlur, uFringe, uVig, uTintAmt, uFade, uFlash; uniform vec3 uTint;
 varying vec2 vUv;
 void main(){
-  vec2 d = vUv - 0.5; float r2 = dot(d, d) * 2.0;
-  vec2 dir = d * uBlur * r2; vec3 c = vec3(0.0);
+  vec2 d = vUv - 0.5; float r2 = dot(d, d) * 2.0; float k = r2 * smoothstep(0.15, 0.7, r2);
+  vec2 dir = d * uBlur * k; vec3 c = vec3(0.0);
   for (int i = 0; i < 7; i++) c += texture2D(tDiffuse, vUv - dir * (float(i) / 6.0)).rgb;
   c /= 7.0;
-  vec2 fr = d * uFringe * r2;
+  vec2 fr = d * uFringe * k;
   c.r = 0.5 * c.r + 0.5 * texture2D(tDiffuse, vUv - dir * 0.5 - fr).r;
   c.b = 0.5 * c.b + 0.5 * texture2D(tDiffuse, vUv - dir * 0.5 + fr).b;
   float edge = smoothstep(0.3, 1.0, r2);
@@ -104,6 +104,10 @@ export function createEffects(renderer, scene, camera) {
       case 'scrape':
         impulse = Math.max(impulse, 0.35);
         for (let i = 0; i < 3; i++) emit(side * rnd(0.8, 1), rnd(-0.55, -0.4), -1.2, -side * rnd(0, 0.8), rnd(0.2, 1.5), rnd(5, 10), rnd(0.2, 0.4), 0.014, i % 2 ? 0xffd040 : 0xff8020, 1, 4);
+        break;
+      case 'bump':
+        impulse = Math.max(impulse, 0.12 + 0.2 * (ev.power || 0)); kick = Math.max(kick, 1);
+        for (let i = 0; i < 3; i++) emit(side * rnd(0.8, 1), rnd(-0.55, -0.4), -1.2, -side * rnd(0, 0.8), rnd(0.2, 1.5), rnd(5, 10), rnd(0.2, 0.4), 0.014, 0xffd040, 1, 4);
         break;
       case 'ram': kick = -6; impulse = Math.max(impulse, 0.9); zoomBlur = 1; break;
       case 'flip': kick = 8; impulse = 1; zoomBlur = 1; break;
@@ -209,9 +213,9 @@ export function createEffects(renderer, scene, camera) {
 
     // Full-screen pass.
     if (U) {
-      const bl = (0.22 * sstep(0.3, 1, s01) + 0.12 * boostK) * aliveK + zoomBlur * 0.15;
+      const bl = (0.12 * sstep(0.3, 1, s01) + 0.07 * boostK) * aliveK + zoomBlur * 0.15;
       U.uBlur.value = bl * (rm < 1 ? 0.3 : 1);
-      U.uFringe.value = (0.012 * s01 + 0.01 * boostK + zoomBlur * 0.01) * rm * aliveK;
+      U.uFringe.value = (0.004 * s01 + 0.004 * boostK + zoomBlur * 0.01) * rm * aliveK;
       U.uVig.value = 0.25 + (0.4 * s01 + 0.2 * boostK) * aliveK;
       const pulse = 0.5 + 0.5 * Math.sin(time * 6);
       U.uTintAmt.value = safeK * (0.12 + 0.12 * pulse);
