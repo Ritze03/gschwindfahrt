@@ -204,7 +204,7 @@ export function createWorld(scene, road) {
     // props
     const place = (s, x, sink = 0.3) => { x = Math.sign(x) * Math.min(Math.abs(x), lim(s, Math.sign(x))); const p = P(s, x, gAt(s, x) - sink); return [p[0], p[1], p[2], head(s)]; };
     const pine = (s, x, sc, q, snowy) => {
-      const [X, Y, Z] = place(s, x), col = (snowy ? FIRS : GREENS)[Math.floor(q * 7) % (snowy ? 3 : 4)];
+      const [X, Y, Z] = place(s, x, 0.8), col = (snowy ? FIRS : GREENS)[Math.floor(q * 7) % (snowy ? 3 : 4)];
       box(Lp, X, Y + 0.7 * sc, Z, 0.22 * sc, 0.7 * sc, 0.22 * sc, 0, TRUNK, 1);
       const T = [[1.7, 2.6, 1.2], [1.35, 2.2, 2.8], [0.95, 1.9, 4.2]];
       T.forEach(([r, h, y], i) => {
@@ -212,7 +212,7 @@ export function createWorld(scene, road) {
         if (snowy) cone(Lp, X, Y + (y + h * 0.45) * sc, Z, r * sc * 0.55 * 1.08, h * sc * 0.55, 6, WHITE, 1, q * 3 + i);
       });
     };
-    const mkRock = (s, x, r, q, col) => { const [X, Y, Z] = place(s, x, 0.2); const f = lcg(Math.floor(q * 1e6)); rock(Lp, X, Y, Z, r, col, 0.85 + 0.3 * q, () => f()); };
+    const mkRock = (s, x, r, q, col) => { const [X, Y, Z] = place(s, x, 0.2 + 0.45 * r); const f = lcg(Math.floor(q * 1e6)); rock(Lp, X, Y, Z, r, col, 0.85 + 0.3 * q, () => f()); };
     const cactus = (s, x, q) => {
       const [X, Y, Z, h] = place(s, x), g = rgb(0x4f9a4a), t = 1.6 + q * 2;
       box(Lp, X, Y + t, Z, 0.28, t, 0.28, h, g, 1);
@@ -228,9 +228,9 @@ export function createWorld(scene, road) {
       frustum(Lp, X, Y + hh * 0.6, Z, rad * 1.0, rad * 0.9, hh * 0.4, 7, MESA[Math.floor(q * 90) % 4], 1.05, q * 5);
     };
     const peak = (s, x, q) => {
-      const [X, Y, Z] = place(s, x, 8), rad = 45 + q * 50, hh = 70 + q * 90, jit = (i) => 0.85 + 0.3 * rand(SEED, ci * 13 + i, Math.floor(s), 3);
-      cone(Lp, X, Y, Z, rad, hh, 7, rgb(0x7d838e), 0.9 + 0.2 * q, q * 2, jit);
-      cone(Lp, X, Y + hh * 0.62, Z, rad * 0.38 * 1.06, hh * 0.38, 7, WHITE, 1, q * 2, jit);
+      const rad = 45 + q * 50, sink = 0.5 * rad, hh = 70 + q * 90, [X, Y, Z] = place(s, x, sink), jit = (i) => 0.85 + 0.3 * rand(SEED, ci * 13 + i, Math.floor(s), 3);
+      cone(Lp, X, Y, Z, rad, hh + sink, 7, rgb(0x7d838e), 0.9 + 0.2 * q, q * 2, jit);
+      cone(Lp, X, Y + sink + hh * 0.62, Z, rad * 0.38 * 1.06, hh * 0.38, 7, WHITE, 1, q * 2, jit);
     };
     const windows = (bx, by, bz, hx, hy, hz, h, sg, f) => { // separate lit windows on the road-facing and the viewer-facing wall
       const co = Math.cos(h), si = Math.sin(h), R = [co, -si], F = [-si, -co];
@@ -283,11 +283,21 @@ export function createWorld(scene, road) {
       const m = P(s, 0, 12); box(Lp, m[0], m[1], m[2], HALF + 7.95, 3.5, 5.8, h, rgb(0x6c727d), 1);
     };
 
+    // tunnel gates sit in mountain chunks; keep roadside props off their side walls (also from the neighbouring chunks' gates)
+    const gateAt = (cj) => {
+      if (rand(SEED, cj, 910, 1) >= 0.09) return null;
+      const s = cj * CH + 40 + rand(SEED, cj, 910, 0) * 50, b = road.biome(cj * CH + Math.round((s - cj * CH) / 10) * 10);
+      return (b.id === 'mountain' ? 1 - b.mix : 0) + (b.next === 'mountain' ? b.mix : 0) > 0.8 ? s : null;
+    };
+    const gates = [gateAt(ci - 1), gateAt(ci), gateAt(ci + 1)].filter((g) => g !== null);
+    const nearGate = (s) => gates.some((g) => Math.abs(s - g) < 8);
+
     // placement
     for (let sd = 0; sd < 2; sd++) {
       const sg = sd ? 1 : -1;
       for (let k = 0; k < 17; k++) {
         const id = k * 2 + sd, s = c0 + k * 6 + 1 + rr(id, 1) * 4, b = pick(s, rr(id, 2)), q = rr(id, 3), v = rr(id, 4), e = rr(id, 5);
+        if (nearGate(s)) continue;
         if (b === 0) {
           if (q < 0.5) { const sc = 0.8 + v * 0.9; pine(s, sg * (HALF + 2.4 + 1.7 * sc + e * e * 30), sc, e, false); }
           else if (q < 0.6) mkRock(s, sg * (HALF + 3.5 + e * 10), 0.7 + v * 1.4, e, ROCK);
@@ -312,7 +322,7 @@ export function createWorld(scene, road) {
       // city
       for (let k = 0; k < 4; k++) {
         const s = c0 + 12.5 + k * 25, key = k * 8 + sd;
-        if (W[Math.round((s - c0) / 10)][3] > 0.5) building(s, sg, HALF + 2.8, 9, 15, 70, key);
+        if (W[Math.round((s - c0) / 10)][3] > 0.5) building(s, sg, HALF + 3.6, 9, 15, 70, key);
         if (W[Math.round((s - c0) / 10)][3] > 0.5) building(s, sg, 38, 12, 25, 100, key + 4);
       }
       for (let k = 0; k < 2; k++) { const s = c0 + 25 + k * 50; if (W[Math.round((s - c0) / 10)][3] > 0.5) building(s, sg, 70, 16, 50, 130, 40 + k * 2 + sd); }
@@ -320,15 +330,17 @@ export function createWorld(scene, road) {
     for (let s = c0 + 20 * 0; s < c0 + CH; s += 40) { const w3 = W[Math.round((s - c0) / 10)][3]; if (w3 > 0.5) { lamp(s + 5, 1); lamp(s + 25, -1); } }
     for (let k = 0; k < 5; k++) { const s = c0 + k * 20 + 6 + rr(300 + k, 0) * 10, w3 = W[Math.round((s - c0) / 10)][3]; if (w3 > 0.5 && rr(300 + k, 1) < 0.45) neon(s, rr(300 + k, 2) < 0.5 ? -1 : 1, rr(300 + k, 3)); }
     if (rr(900, 0) < 0.3) gantry(c0 + 15 + rr(900, 1) * 60);
-    { const s = c0 + 40 + rr(910, 0) * 50, w0 = W[Math.round((s - c0) / 10)]; if (rr(910, 1) < 0.09 && w0[0] > 0.8) gate(s); }
+    { const g = gateAt(ci); if (g !== null) gate(g); }
     for (let k = 0; k < 2; k++) {
       if (rr(920 + k, 0) > 0.6) continue;
-      const s = c0 + 8 + rr(920 + k, 1) * 84, sg = rr(920 + k, 2) < 0.5 ? -1 : 1, p = P(s, sg * (HALF + 2.7), 0), h = head(s), f = [-Math.sin(h), -Math.cos(h)];
+      const s = c0 + 8 + rr(920 + k, 1) * 84, sg = rr(920 + k, 2) < 0.5 ? -1 : 1;
+      if (nearGate(s)) continue;
+      const p = P(s, sg * (HALF + 2.7), 0), h = head(s), f = [-Math.sin(h), -Math.cos(h)];
       box(Lp, p[0], p[1] + 1.2, p[2], 0.05, 1.2, 0.05, h, POSTC, 1);
       box(Lp, p[0], p[1] + 2.9, p[2], 0.75, 0.75, 0.04, h, SIGNC[Math.floor(rr(920 + k, 3) * 4)], 1);
       box(Lw, p[0] - f[0] * 0.07, p[1] + 2.9, p[2] - f[1] * 0.07, 0.35, 0.35, 0.02, h, [0.05, 0.05, 0.08], 1);
     }
-    { // hectometre post, kilometre post every 1000 m
+    if (!nearGate(c0)) { // hectometre post, kilometre post every 1000 m
       const km = ci % 10 === 0, p = P(c0, HALF + 2.6, 0), h = head(c0);
       box(Lp, p[0], p[1] + (km ? 0.9 : 0.55), p[2], km ? 0.22 : 0.12, km ? 0.9 : 0.55, 0.06, h, [0.9, 0.9, 0.9], 1);
       box(Lp, p[0], p[1] + (km ? 1.6 : 0.9), p[2], km ? 0.23 : 0.13, km ? 0.25 : 0.12, 0.07, h, km ? [0.85, 0.1, 0.1] : [0.1, 0.1, 0.1], 1);
@@ -357,7 +369,7 @@ export function createWorld(scene, road) {
   const starPos = new Float32Array(300 * 3);
   for (let i = 0; i < 300; i++) { const a = rand(SEED, i, 1) * 6.2832, e = 0.08 + rand(SEED, i, 2) * 1.4, r = 380; starPos.set([Math.cos(a) * Math.cos(e) * r, Math.sin(e) * r, Math.sin(a) * Math.cos(e) * r], i * 3); }
   const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-  const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 2, sizeAttenuation: false, transparent: true, fog: false, depthTest: false, depthWrite: false });
+  const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 2, sizeAttenuation: false, blending: THREE.AdditiveBlending, fog: false, depthWrite: false }); // not transparent: drawn with the opaque pass in renderOrder, behind everything solid (depth test on)
   const stars = new THREE.Points(sg, starMat); stars.renderOrder = -2; stars.frustumCulled = false; sky.add(stars);
   const cloudMat = new THREE.MeshBasicMaterial({ fog: false, depthTest: false, depthWrite: false });
   const clouds = new THREE.Group(); clouds.renderOrder = -1; sky.add(clouds);
@@ -375,7 +387,7 @@ export function createWorld(scene, road) {
   const SN = 450, snowPos = new Float32Array(SN * 3), snowBase = new Float32Array(SN * 3);
   for (let i = 0; i < SN; i++) snowBase.set([rand(SEED, i, 41) * 60, rand(SEED, i, 42) * 28, rand(SEED, i, 43) * 60], i * 3);
   const snowG = new THREE.BufferGeometry(); snowG.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
-  const snowMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.3, transparent: true, depthWrite: false, fog: false });
+  const snowMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.15, transparent: true, depthWrite: false, fog: false });
   const snow = new THREE.Points(snowG, snowMat); snow.frustumCulled = false; root.add(snow);
 
   const cA = new THREE.Color(), cB = new THREE.Color();
@@ -418,6 +430,7 @@ export function createWorld(scene, road) {
         snowPos[j] = wrap(snowBase[j] - p.px + Math.sin(time * 0.7 + i) * 1.5, 60) - 30;
         snowPos[j + 1] = wrap(snowBase[j + 1] - time * (2 + (i % 5) * 0.4), 28) - 4;
         snowPos[j + 2] = wrap(snowBase[j + 2] - p.pz, 60) - 30;
+        if (snowPos[j] * snowPos[j] + snowPos[j + 2] * snowPos[j + 2] < 16) snowPos[j] += snowPos[j] < 0 ? -4 : 4; // none closer than 4 m: they would fill the screen
       }
       snowG.attributes.position.needsUpdate = true;
     }

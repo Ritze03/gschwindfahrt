@@ -12,7 +12,7 @@ function tagTexture(name) {
   const g = c.getContext('2d');
   g.fillStyle = 'rgba(0,0,0,0.55)'; g.beginPath(); g.roundRect(4, 6, 248, 52, 16); g.fill();
   g.font = 'bold 34px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff';
-  g.fillText(String(name || '?').slice(0, 14), 128, 33, 236);
+  g.fillText(String(name || '?').slice(0, 16), 128, 33, 236);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -37,7 +37,7 @@ const arc = { ds: 0, h: 0, dx: 0, tumble: 0, spin: 0 };
 export function createFleet(scene, road) {
   const group = new THREE.Group(); scene.add(group);
   const paintMat = new THREE.MeshLambertMaterial({ flatShading: true });
-  // Head and tail lights glow: picked out by their vertex colour (linear values: warm white, saturated red).
+  // Head and tail lights glow: picked out by their vertex colour (linear values: warm white, saturated red, weaker orange).
   // Not cloneable: Material.clone drops onBeforeCompile, so every material that needs it goes through here.
   const glow = (mat) => {
     mat.onBeforeCompile = (sh) => {
@@ -45,7 +45,8 @@ export function createFleet(scene, road) {
 #include <emissivemap_fragment>
 vec3 vc = vColor.rgb;
 if (vc.r > 0.95 && vc.b > 0.45 && vc.b < 0.75) totalEmissiveRadiance += vc * 0.9;
-if (vc.r > 0.5 && vc.g < 0.03) totalEmissiveRadiance += vc * 0.8;`);
+if (vc.r > 0.5 && vc.g < 0.03) totalEmissiveRadiance += vc * 0.8;
+if (vc.r > 0.95 && vc.g > 0.15 && vc.g < 0.25 && vc.b < 0.03) totalEmissiveRadiance += vc * 0.3;`); // orange warning edges of the semi (linear 1, 0.195, 0)
     };
     return mat;
   };
@@ -92,7 +93,7 @@ if (vc.r > 0.5 && vc.g < 0.03) totalEmissiveRadiance += vc * 0.8;`);
     const smoke = [];
     for (let i = 0; i < 3; i++) { const sm = new THREE.Mesh(smokeGeo, smokeMat); sm.visible = false; g.add(sm); smoke.push(sm); }
     peerGroup.add(g);
-    return { g, body, tag, tex, smoke, car: pe.car, color: pe.color, name: pe.name, op: -1, height: car.height || 1.4, seen: 0 };
+    return { g, body, tag, tex, smoke, rx: 0, ry: 0, rz: 0, dist: 1, alive: true, car: pe.car, color: pe.color, name: pe.name, op: -1, height: car.height || 1.4, seen: 0 };
   }
   function freePeer(e) {
     peerGroup.remove(e.g);
@@ -147,7 +148,8 @@ if (vc.r > 0.5 && vc.g < 0.03) totalEmissiveRadiance += vc * 0.8;`);
         e.g.position.set(rx, ry, rz);
         const crashed = !pe.alive;
         e.g.rotation.set(a.pitch, a.heading + (crashed ? 0.35 : 0), crashed ? 0.45 : 0);
-        const dist = Math.sqrt(rx * rx + ry * ry + rz * rz);
+        const dist = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1;
+        e.rx = rx; e.ry = ry; e.rz = rz; e.dist = dist; e.alive = !crashed;
         setOpacity(e, clamp((dist - 2) / 4, 0.15, 1) * (pe.stale ? 0.4 : 1));
         const k = clamp(dist / 18, 0.5, 6);
         e.tag.scale.set(4 * k, k, 1);
@@ -158,6 +160,15 @@ if (vc.r > 0.5 && vc.g < 0.03) totalEmissiveRadiance += vc * 0.8;`);
           const f = (time * 0.7 + j / 3) % 1;
           sm.position.set(0, 0.8 + f * 2.5, 0.8); sm.scale.setScalar(0.5 + f * 1.4);
         }
+      }
+      // a tag hides while a nearer living car is in almost the same direction (cos 12 degrees)
+      for (let i = 0; i < peers.length; i++) {
+        const e = cache.get(peers[i].id); let hide = false;
+        for (let j = 0; j < peers.length && !hide; j++) {
+          const o = cache.get(peers[j].id);
+          hide = j !== i && o.alive && o.dist < e.dist && (e.rx * o.rx + e.ry * o.ry + e.rz * o.rz) > 0.978 * e.dist * o.dist;
+        }
+        e.tag.visible = !hide;
       }
       if (cache.size > peers.length) {
         for (const [id, e] of cache) if (e.seen !== stamp) { freePeer(e); cache.delete(id); }

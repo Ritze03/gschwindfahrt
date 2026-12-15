@@ -272,7 +272,7 @@ export function createUI(root, { cars, colors, onStart, onMenu, onMute, onVolume
     }
     lastStacks = nStk;
     show(slipEl, 'slipon', (s.draft || 0) > 0.15);
-    chip(chipA, 'ca', s.ahead, '▲'); chip(chipB, 'cb', s.behind, '▼');
+    chip(chipA, 'ca', s.alive ? s.ahead : null, '▲'); chip(chipB, 'cb', s.alive ? s.behind : null, '▼');
     show(safeEl, 'safeon', s.safe > 0);
     if (s.safe > 0) set(safeEl, 'safe', 'Safe ' + Math.ceil(s.safe));
 
