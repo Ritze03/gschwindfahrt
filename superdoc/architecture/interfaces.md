@@ -14,7 +14,7 @@ Metres, seconds, radians. `s` = distance along the road, growing in the player's
 
 ## src/config.js (real)
 
-LANE_W = 3.7; LANES = 5; HALF_ROAD = 9.25 (the guard rail faces stand at x = -9.25 and +9.25; `world.js` derives its markings, rails and gantry from it); LANE_X = [-7.4,-3.7,0,3.7,7.4]; LANE_V = [-31,-26,24,28,32] (m/s, negative = oncoming); STEP = 1/120; SAFE_TIME = 2; NET_HZ = 15; HIT_SCALE = 0.9 (hitboxes are 90% of the visible size); COLORS = 10 objects {id,name,hex}: red, orange, yellow, green, teal, blue, purple, pink, white, black.
+LANE_W = 3.7; LANES = 5; HALF_ROAD = 9.25 (the guard rail faces stand at x = -9.25 and +9.25; `world.js` derives its markings, rails and gantry from it); LANE_X = [-7.4,-3.7,0,3.7,7.4]; LANE_V = [-33,-25,20,28,36] (m/s, negative = oncoming; neighbouring lanes at least 8 m/s apart); STEP = 1/120; SAFE_TIME = 2; NET_HZ = 15; HIT_SCALE = 0.9 (hitboxes are 90% of the visible size); COLORS = 10 objects {id,name,hex}: red, orange, yellow, green, teal, blue, purple, pink, white, black.
 
 ## src/hash.js (real, tested)
 
@@ -38,8 +38,10 @@ Integer-only, identical in every browser (Math.imul, shifts, xor; no Math.sin/po
 
 ## src/traffic.js
 
-`createTraffic(seed)` -> traffic. Closed form, no state: in lane L a car keeps speed LANE_V[L]; with u = s - LANE_V[L]*t the lane is cut into fixed slots, and hash(seed,L,slot) decides whether the slot has a vehicle, where, which model and colour. The position inside the slot comes from the vehicle's own length (bumper gap at least 12 m, a 28 m semi fits (slots 41 to 49 m)); about 62 m mean spacing per lane, 20% trucks (half semis), the rest cars evenly. Only + - * / and Math.floor.
+`createTraffic(seed)` -> traffic. Closed form, no state: in lane L a car keeps speed LANE_V[L]; with u = s - LANE_V[L]*t the lane is cut into fixed slots (41 to 47 m, per lane), and hash(seed,L,slot) decides whether the slot has a vehicle, where, which model and colour. The position inside the slot comes from the vehicle's own length (bumper gap at least 12 m, a 28 m semi fits). Per-lane tables for fill probability and truck share (trucks only in lanes 0, 1, 2 and 4); about 81 vehicles per km in all lanes, 17% trucks (half semis); our lanes hold no vehicle near the solo start. Numbers and why: [driving.md](../features/driving.md#traffic-density-lanes-and-the-start). Only + - * / and Math.floor.
 - `traffic.near(s, t, back, ahead, out=[])` -> array of `{id:'lane:slot', lane, s, x, v, dir:1|-1, car:index into MODELS, color:index into COLORS, w, l, large, under}`; `large` = width over 2.4 (both trucks), `under` = semi only (cars may drive below it, see UNDER). w and l come from MODELS; every field is set on reused pool objects too
+- `pickLane(traffic, s, v, t, car)` -> `{lane: 2|3|4, free}`: the lane (of the three going our way) with the longest time `free` (s, at most 6) until the first contact after the 2 s protection of a player spawned at s, speed v, time t, who then holds the lane at full gas. `car` is the `CARS` entry (stats.top, stats.accel, length). Pure, allocates a result and a pooled `near()` call: for spawns only, not per frame.
+- `pickReentry(traffic, friendS, v, t, car)` -> `{s, lane, free}`: same, over positions 8 to 44 m behind a friend; the nearest with `free` of at least 2 s, else the best.
 
 ## src/player.js
 
@@ -101,7 +103,7 @@ Pure logic, no DOM or three.
 
 ## src/main.js
 
-Not a module with an API. Wires the rest and owns the loop. Solo start: speed 45 m/s (`SOLO_V`) in the freest of the three lanes going your way (`pickLane`: the lane with the largest gap in traffic around where you will be when the safe time ends); re-entering a room (and joining when far from the group) puts you 12 m behind the best-placed living player at their speed. Once per frame `net.peers()` is read and the same array feeds `step` (slipstream), the ranking and the chips. In a room the seed is `strSeed` of the lower-case room code. Test hook: `window.__game` exposes `{t, room, player, fx, net, traffic, road, info, auto}`; setting `auto` to an input object replaces real input.
+Not a module with an API. Wires the rest and owns the loop. Solo start: speed 45 m/s (`SOLO_V`) in the freest of the three lanes going your way (`traffic.js:pickLane`); re-entering a room (and joining when far from the group) puts you behind the best-placed living player at their speed, at the place `pickReentry` picks (8 to 44 m behind). In a room the spawn time is `net.time()`. Once per frame `net.peers()` is read and the same array feeds `step` (slipstream), the ranking and the chips. In a room the seed is `strSeed` of the lower-case room code. Test hook: `window.__game` exposes `{t, room, player, fx, net, traffic, road, info, auto}`; setting `auto` to an input object replaces real input.
 
 ## src/cars
 

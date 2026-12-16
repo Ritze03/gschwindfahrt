@@ -5,7 +5,7 @@ import { strSeed } from './hash.js';
 import { CARS } from './cars/index.js';
 import { COLORS } from './config.js';
 import { createRoad } from './road.js';
-import { createTraffic } from './traffic.js';
+import { createTraffic, pickLane, pickReentry } from './traffic.js';
 import { createPlayer, spawn, step } from './player.js';
 import { createInput } from './input.js';
 import { createWorld } from './world.js';
@@ -77,22 +77,7 @@ const ui = createUI(document.getElementById('ui'), {
   volume: audio.volume ?? 0.8, muted: audio.muted, onVolume: (v) => audio.setVolume?.(v),
 });
 
-// Lane that is freest from when the 2 s of safety end until 1.5 s later, driving straight (traffic is a pure function of s and t)
-function pickLane(s0, v, t) {
-  const t1 = t + SAFE_TIME, cars = traffic.near(s0 + v * SAFE_TIME, t1, 60, 120, nearBuf);
-  let lane = 2, free = -1;
-  for (let L = 2; L < 5; L++) {
-    let m = 1e9;
-    for (let i = 0; i < cars.length; i++) {
-      const c = cars[i];
-      if (c.lane !== L) continue;
-      for (let k = 0; k <= 3; k++) m = Math.min(m, Math.abs(c.s - s0 - v * SAFE_TIME + (c.v - v) * k * 0.5) - c.l / 2); // bumper gap
-    }
-    if (m > free) { free = m; lane = L; }
-  }
-  return lane;
-}
-function spawnSolo() { spawn(player, { s: 0, x: LANE_X[pickLane(0, SOLO_V, 0)], v: SOLO_V }); }
+function spawnSolo() { spawn(player, { s: 0, x: LANE_X[pickLane(traffic, 0, SOLO_V, room ? net.time() : 0, player.car).lane], v: SOLO_V }); }
 
 function goMenu() {
   saveBest(); leaveNet(); room = false; roomCode = ''; running = false; knocked.length = 0;
@@ -117,9 +102,9 @@ function reenter(fromS) {
     const score = n * 500 - Math.abs(a.s - fromS);
     if (score > bscore) { bscore = score; bp = a; }
   }
-  if (!bp) { spawn(player, { s: fromS, x: LANE_X[pickLane(fromS, SOLO_V, t)], v: SOLO_V }); return; }
-  const s0 = bp.s - 12;
-  spawn(player, { s: s0, x: LANE_X[pickLane(s0, bp.v, t)], v: bp.v });
+  if (!bp) { spawn(player, { s: fromS, x: LANE_X[pickLane(traffic, fromS, SOLO_V, t, player.car).lane], v: SOLO_V }); return; }
+  const r = pickReentry(traffic, bp.s, bp.v, t, player.car);
+  spawn(player, { s: r.s, x: LANE_X[r.lane], v: bp.v });
 }
 
 function fillChip(c, a, d) { if (!a) return null; c.name = a.name; c.color = a.color; c.d = Math.round(d / 5) * 5; return c; }
