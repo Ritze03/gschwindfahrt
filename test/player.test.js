@@ -4,6 +4,7 @@ import { CARS } from '../src/cars/index.js';
 import { createPlayer, spawn, step } from '../src/player.js';
 import { HALF_ROAD, LANE_X, STEP } from '../src/config.js';
 import { semi as semiModel } from '../src/trucks.js';
+import { encodeLoc, decodeLoc, Track } from '../src/net.js';
 
 const road = (curve = 0, grip = 1) => ({ at: () => ({ curve }), grip: () => grip });
 const none = { near: () => [] };
@@ -867,4 +868,201 @@ test('slipstream: not for stale, dead, sideways, behind, slow players or traffic
   assert.equal(t.draft, 0);
   assert.equal(make('coupe').draft, 0);
   spawn(ok, { s: 0, x: 0, v: 0 }); assert.equal(ok.draft, 0);
+});
+
+// ---- Players against each other: two real step() simulations that see each other only through
+// 15 Hz packets with delay and jitter, decoded and predicted by the real net.js code. ----
+const MASS = { micro: 0.6, pickup: 1.4, van: 1.5 };
+const clampN = (a, lo, hi) => (a < lo ? lo : a > hi ? hi : a);
+function duo(o) {
+  const W = o.warm ?? 1, ids = ['A', 'B'], secs = (o.secs ?? 5) + W;
+  const sides = [0, 1].map((i) => {
+    const c = o[ids[i]], st = createPlayer(car(c.car)), other = o[ids[1 - i]];
+    spawn(st, { s: (c.s ?? 0) - c.v * W, x: c.x ?? 0, v: c.v });
+    st.safe = c.safe ?? 0;
+    return { id: ids[i], st, track: new Track(), inq: [], inp: { steer: 0, gas: 0, brake: 0 }, evs: [], crash: false, maxDx: 0, x0: c.x ?? 0,
+      peer: { id: ids[1 - i], car: CARS.indexOf(car(other.car)), s: 0, x: 0, v: 0, vx: 0, alive: false, safe: false, stale: true } };
+  });
+  for (const a of sides) a.list = [a.peer];
+  let seed = o.seed ?? 3, t = 0, nextSend = 0, ovl = 0, minGap = Infinity, eMax = 0, e0 = 0;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const delay = o.delay ?? 0.1, E = () => sides.reduce((n, a) => n + (MASS[a.st.car.id] ?? 1) * a.st.v ** 2, 0);
+  const view = { s: 0, x: 0 };
+  for (let f = 0; f / 60 < secs; f++) {
+    if (t >= nextSend) {
+      nextSend += 1 / 15;
+      sides.forEach((a, i) => sides[1 - i].inq.push({ at: t + delay + (rnd() * 2 - 1) * 0.02, pkt: encodeLoc(t, { s: a.st.s, x: a.st.x, v: a.st.v, vx: a.st.vx + a.st.sv, alive: a.st.alive, dist: a.st.dist, safe: a.st.safe > 0 }) }));
+    }
+    for (const a of sides) {
+      a.inq.sort((m, n) => m.at - n.at);
+      while (a.inq.length && a.inq[0].at <= t) a.track.update(decodeLoc(a.inq.shift().pkt), t);
+      const p = a.peer, tr = a.track;
+      if (tr.has) {
+        tr.view(t, view); p.s = view.s; p.x = view.x; p.v = tr.v; p.alive = tr.alive; p.safe = tr.safe;
+        p.vx = tr.vx * Math.exp(-clampN(t - tr.sent, 0, 1) / 0.25); p.stale = !!o.silent && t - tr.sent > 2.5;
+      }
+      o.perturb?.(a, t - W, p);
+    }
+    for (let k = 0; k < 2; k++) {
+      for (const a of sides) {
+        o.ctl(a, t - W, a.id);
+        for (const e of step(a.st, a.inp, STEP, { road: road(), traffic: none, t, peers: a.list })) {
+          a.evs.push({ ...e }); if (e.type === 'crash') a.crash = true;
+        }
+        a.maxDx = Math.max(a.maxDx, Math.abs(a.st.x - a.x0));
+        for (const key of ['s', 'x', 'v', 'vx', 'sv']) assert.ok(Number.isFinite(a.st[key]), `NaN ${key}`);
+      }
+      t += STEP;
+      const [A, B] = sides, h = (a) => [a.st.car.length / 2 * 0.9, a.st.car.stats.width / 2 * 0.9];
+      const gx = Math.abs(A.st.x - B.st.x) - h(A)[1] - h(B)[1], gs = Math.abs(A.st.s - B.st.s) - h(A)[0] - h(B)[0];
+      minGap = Math.min(minGap, Math.max(gx, gs));
+      if (gx < 0 && gs < 0) ovl += STEP;
+      if (t < W) e0 = E(); else eMax = Math.max(eMax, E());
+    }
+  }
+  const [A, B] = sides, bumps = (a) => a.evs.filter((e) => e.type === 'bump' && e.peer);
+  return { A, B, ovl, minGap, energy: eMax / e0, dS: A.st.s - B.st.s, dX: A.st.x - B.st.x, bumpsA: bumps(A).length, bumpsB: bumps(B).length };
+}
+const holdTo = (a, v, x) => { a.inp.gas = a.st.v < v ? 1 : 0; a.inp.brake = 0; a.inp.steer = clampN((x - a.st.x) * 0.6 - a.st.vx * 0.15, -1, 1); };
+const coast = (a) => { a.inp.gas = 0; a.inp.brake = 0; a.inp.steer = 0; };
+// A steers into B at sideways speed u (set directly, so that u is exact) from t = 0.2 s until the first contact
+const sideHit = (u, o = {}) => (delay) => duo({ A: { car: o.a ?? 'coupe', x: (o.bx ?? 0) - 3.7, v: o.v ?? 40 }, B: { car: o.b ?? 'coupe', x: o.bx ?? 0, v: o.v ?? 40 }, delay, secs: 5,
+  ctl: (a, t, id) => {
+    if (id === 'B') { a.inp.gas = a.st.v < (o.v ?? 40) ? 1 : 0; a.inp.steer = 0; return; }
+    holdTo(a, o.v ?? 40, (o.bx ?? 0) - 3.7);
+    if (t > 0.2 && t < 1.5 && a.st.sv === 0 && !a.evs.length) { a.st.vx = u; a.inp.steer = 1; }
+  } });
+const DELAYS = [0.06, 0.15];
+
+test('players: a side shove throws the other car off its line, the hitter bounces back, nobody crashes, both end apart', () => {
+  const minB = { 4: [0.8, 0.6], 8: [1.8, 1.4], 12: [2.7, 2.2] };   // at 60 ms and 150 ms delay
+  for (const u of [4, 8, 12]) DELAYS.forEach((d, i) => {
+    const r = sideHit(u)(d), tag = `u=${u} delay=${d}`;
+    assert.ok(r.B.maxDx > minB[u][i], `${tag}: B moved ${r.B.maxDx.toFixed(2)}`);
+    assert.ok(r.B.maxDx < 5, tag);
+    assert.ok(!r.A.crash && !r.B.crash, tag);
+    assert.equal(r.bumpsA, 1, tag); assert.equal(r.bumpsB, 1, tag);
+    assert.ok(r.ovl < 0.1, `${tag}: overlap ${r.ovl}`);
+    assert.ok(Math.abs(r.dX) > 3.2, `${tag}: still too close ${r.dX}`);
+    assert.ok(r.energy < 1.02, `${tag}: energy ${r.energy}`);
+    assert.ok(Math.abs(r.A.st.v - 40) < 1 && Math.abs(r.B.st.v - 40) < 1, tag);
+  });
+});
+
+test('players: both steering into each other: a symmetrical bounce, nobody crashes', () => {
+  for (const d of DELAYS) {
+    const r = duo({ A: { car: 'coupe', x: -2.4, v: 40 }, B: { car: 'coupe', x: 2.4, v: 40 }, delay: d, secs: 5,
+      ctl: (a, t, id) => { holdTo(a, 40, id === 'A' ? -2.4 : 2.4); if (t > 0.1 && t < 1.2 && a.st.sv === 0 && !a.evs.length) a.inp.steer = id === 'A' ? 1 : -1; } });
+    assert.ok(!r.A.crash && !r.B.crash);
+    assert.ok(Math.abs(r.A.maxDx - r.B.maxDx) < 0.5, `mirror ${r.A.maxDx} ${r.B.maxDx}`);
+    assert.ok(r.ovl < 0.3 && r.energy < 1.02 && Math.abs(r.dX) > 3.2, `ovl ${r.ovl} dX ${r.dX}`);
+  }
+});
+
+test('players: rear-end 5 / 20 / 40 m/s: harmless, kick sideways only from 15 m/s, no energy from nothing', () => {
+  for (const d of DELAYS) for (const [diff, lo, hi] of [[5, 0, 0.05], [20, 0.3, 1.6], [40, 2.5, 5]]) {
+    const r = duo({ A: { car: 'coupe', s: -12, x: 0, v: 40 + diff }, B: { car: 'coupe', s: 0, x: 0.5, v: 40 }, delay: d, secs: 6, ctl: (a) => coast(a) });
+    const tag = `diff ${diff} delay ${d}`;
+    assert.ok(!r.A.crash && !r.B.crash, tag);
+    assert.ok(r.B.maxDx >= lo && r.B.maxDx <= hi, `${tag}: B moved ${r.B.maxDx}`);
+    assert.ok(r.B.st.x >= r.B.x0 - 0.01, `${tag}: kick must go to the side B is offset to`);
+    assert.ok(r.energy < 1.01, `${tag}: energy ${r.energy}`);
+    assert.ok(r.ovl < 0.5, `${tag}: overlap ${r.ovl}`);
+    assert.ok(r.dS < -4 || r.dS > 4 || Math.abs(r.dX) > 1.6, `${tag}: stuck in each other`);
+  }
+});
+
+test('players: the front car is pushed ahead and the rear one slowed, by the share of the other mass', () => {
+  const one = (a, b) => duo({ A: { car: a, s: -12, x: 0, v: 65 }, B: { car: b, s: 0, x: 0, v: 40 }, delay: 0.1, secs: 0.8, ctl: (x) => coast(x) });
+  const heavyFront = one('coupe', 'van'), lightFront = one('coupe', 'micro');
+  assert.ok(lightFront.B.st.v > heavyFront.B.st.v + 4, 'a light car in front is pushed more');
+  assert.ok(lightFront.A.st.v > heavyFront.A.st.v + 4, 'a coupe loses more behind a heavy van');
+});
+
+test('players: a Wedge from behind kicks harder than a Coupe; a ram car shoves harder than a plain one', () => {
+  const rear = (a) => duo({ A: { car: a, s: -12, x: 0, v: 80 }, B: { car: 'coupe', s: 0, x: 0.5, v: 40 }, delay: 0.1, secs: 4, ctl: (x) => coast(x) });
+  const w = rear('wedge'), c = rear('coupe');
+  assert.ok(w.B.maxDx > c.B.maxDx * 1.4 && w.B.st.v > c.B.st.v + 2, `${w.B.maxDx} vs ${c.B.maxDx}`);
+  assert.ok(!w.B.crash, 'no crash from a player contact');
+  const p = sideHit(8, { a: 'pickup' })(0.06), k = sideHit(8, { a: 'coupe' })(0.06);
+  assert.ok(p.B.maxDx > k.B.maxDx * 1.3, `${p.B.maxDx} vs ${k.B.maxDx}`);
+  assert.equal(p.A.st.ramLeft, 1, 'a shove costs no ram charge');
+});
+
+test('players: weight: a van shoves a Micro further than the Micro shoves the van', () => {
+  for (const d of DELAYS) {
+    const vm = sideHit(8, { a: 'van', b: 'micro' })(d), mv = sideHit(8, { a: 'micro', b: 'van' })(d);
+    assert.ok(vm.B.maxDx > mv.B.maxDx * 2, `${d}: ${vm.B.maxDx} vs ${mv.B.maxDx}`);
+    assert.ok(!vm.B.crash && !mv.B.crash);
+  }
+});
+
+test('players: bumper to bumper for 20 s stays harmless: no crash, no sticking, few events', () => {
+  for (const d of DELAYS) {
+    const r = duo({ A: { car: 'coupe', s: -6, x: 0, v: 72 }, B: { car: 'coupe', s: 0, x: 0, v: 70 }, delay: d, secs: 20, ctl: (a, t, id) => holdTo(a, id === 'A' ? 72 : 70, 0) });
+    assert.ok(!r.A.crash && !r.B.crash && r.ovl < 0.2 && r.bumpsA <= 20, `${d}: ovl ${r.ovl} events ${r.bumpsA}`);
+    assert.ok(Math.abs(r.A.st.v - 72) < 1 && Math.abs(r.B.st.v - 70) < 1.5);
+    const p = duo({ A: { car: 'coupe', s: -6, x: 0, v: 90 }, B: { car: 'coupe', s: 0, x: 0, v: 70 }, delay: d, secs: 20, ctl: (a, t, id) => holdTo(a, id === 'A' ? 90 : 70, 0) });
+    assert.ok(!p.A.crash && !p.B.crash && p.ovl < 3, `push ${d}: ovl ${p.ovl}`);   // gas against a slower car: it gets carried along, never stuck
+    assert.ok(p.bumpsA <= 25 && p.B.st.v < 99, `push ${d}: events ${p.bumpsA} v ${p.B.st.v}`);
+  }
+});
+
+test('players: rubbing side by side for 20 s: no crash, no vibration, little overlap', () => {
+  for (const d of DELAYS) {
+    const r = duo({ A: { car: 'coupe', x: -1.2, v: 50 }, B: { car: 'coupe', x: 1.2, v: 50 }, delay: d, secs: 20,
+      ctl: (a, t, id) => { a.inp.gas = a.st.v < 50 ? 1 : 0; a.inp.steer = id === 'A' ? 0.15 : -0.15; } });
+    assert.ok(!r.A.crash && !r.B.crash && r.ovl < 3 && r.bumpsA + r.bumpsB <= 10, `${d}: ovl ${r.ovl} events ${r.bumpsA + r.bumpsB}`);
+    assert.ok(Math.abs(r.A.st.v - 50) < 1 && r.energy < 1.02);
+  }
+});
+
+test('players: no contact while protected, and none after it ends until the two have been apart once', () => {
+  const same = duo({ warm: 0, A: { car: 'coupe', x: -0.3, v: 40, safe: 2 }, B: { car: 'coupe', x: 0.3, v: 40, safe: 2 }, delay: 0.1, secs: 5, ctl: (a) => holdTo(a, 40, a.x0) });
+  assert.equal(same.bumpsA + same.bumpsB, 0); assert.ok(same.A.st.sv === 0 && same.B.st.sv === 0 && Math.abs(same.A.st.v - 40) < 0.5);
+  // drifting apart and meeting again afterwards does count
+  const again = duo({ warm: 0, A: { car: 'coupe', x: -0.3, v: 40, safe: 2 }, B: { car: 'coupe', x: 0.3, v: 40, safe: 2 }, delay: 0.1, secs: 8,
+    ctl: (a, t, id) => { holdTo(a, 40, id === 'A' ? -4 : 4); if (t > 4) holdTo(a, 40, id === 'A' ? 0.3 : -0.3); } });
+  assert.ok(again.bumpsA + again.bumpsB > 0 && !again.A.crash && !again.B.crash);
+  // one side protected: the unprotected one sees the flag and does not push either
+  const one = duo({ warm: 0, A: { car: 'coupe', x: 0, v: 40, safe: 0.5 }, B: { car: 'coupe', x: 1.0, v: 40, safe: 0.5 }, delay: 0.1, secs: 0.45, ctl: (a) => holdTo(a, 40, a.x0) });
+  assert.equal(one.A.st.sv, 0); assert.equal(one.B.st.sv, 0);
+});
+
+test('players: a peer that jumps, is stale or has crashed gives no contact', () => {
+  for (const d of DELAYS) {
+    const jump = duo({ A: { car: 'coupe', s: 0, x: 0, v: 40 }, B: { car: 'coupe', s: 10, x: 0, v: 40 }, delay: d, secs: 4,
+      perturb: (a, t, p) => { if (a.id === 'A' && t > 1 && t < 1.4) { p.s -= 10; p.x += 1; } }, ctl: (a) => holdTo(a, 40, a.x0) });
+    assert.equal(jump.bumpsA, 0); assert.ok(Math.abs(jump.A.st.v - 40) < 0.5 && jump.A.st.sv === 0);
+    const dead = duo({ A: { car: 'coupe', x: 0, v: 40 }, B: { car: 'coupe', x: 3.0, v: 40 }, delay: d, secs: 4,
+      ctl: (a, t, id) => { holdTo(a, 40, a.x0); if (id === 'A' && t > 1) a.inp.steer = 0.4; if (id === 'B' && t > 0.5) a.st.alive = false; } });
+    assert.equal(dead.bumpsA, 0);
+    const silent = duo({ A: { car: 'coupe', x: 0, v: 40 }, B: { car: 'coupe', x: 3.0, v: 40 }, delay: d, secs: 8, silent: true,
+      perturb: (a, t, p) => { if (t > 1) { a.track.sent = Math.min(a.track.sent, 1); } },
+      ctl: (a, t, id) => { holdTo(a, 40, a.x0); if (id === 'A' && t > 4) a.inp.steer = 0.4; } });
+    assert.equal(silent.bumpsA, 0);
+  }
+});
+
+test('players: a hard shove into the rail crashes by the rail rule and names who did it; a coupe shove only scrapes', () => {
+  const hard = sideHit(10, { a: 'pickup', bx: 7.4, v: 45 })(0.06);
+  assert.ok(hard.B.crash && hard.B.st.hitBy === 'A' && !hard.A.crash);
+  const soft = sideHit(12, { a: 'coupe', bx: 7.4, v: 45 })(0.06);
+  assert.ok(!soft.B.crash && soft.B.maxDx > 0.9);
+  const st = make('coupe', { v: 50 });   // a crash long after a contact blames nobody; spawn clears it
+  st.hitId = 'x'; st.hitT = 0; st.x = HALF_ROAD - 1; st.vx = 9;
+  run(st, idle, 0.4, env);
+  assert.equal(st.alive, false); assert.equal(st.hitBy, null);
+  st.hitBy = 'x'; spawn(st, { s: 0, x: 0, v: 40 }); assert.equal(st.hitBy, null); assert.equal(st.sv, 0);
+});
+
+test('players: shove speed is not weaving, steering still is', () => {
+  const st = make('coupe', { v: 60 });
+  st.wd = 0; st.wx = st.x; st.sv = 8;
+  run(st, idle, 0.4, env);
+  assert.ok(Math.abs(st.x) > 1.2, 'shoved');
+  assert.ok(st.wd < 0.05, `wd ${st.wd}`);
+  const s2 = make('coupe', { v: 60 }); s2.wd = 0; s2.wx = s2.x;
+  run(s2, { steer: 1, gas: 0, brake: 0 }, 0.4, env);
+  assert.ok(s2.wd > 1);
 });

@@ -46,10 +46,10 @@ Integer-only, identical in every browser (Math.imul, shifts, xor; no Math.sin/po
 ## src/player.js
 
 Pure logic, no DOM or three.
-- `createPlayer(carDef)` -> state `{s,x,v,vx,steer,alive,safe (seconds left unhittable),dist,ramLeft,charge (0..1),boost (0..1),stacks (0..5),stackT (s left of the shared boost timer),load (0..1, smoothed brake),bumpT,draft (0..1, slipstream strength, for the HUD),under (id of the semi whose trailer the player is under, else null),wx and wd (weave: x at the last counted close call, largest sideways distance since),gone:Map id->time removed,seen:Map id->time (cars already counted or touched),ramDist,railT,scrapeT,purgeT,car:carDef}`
+- `createPlayer(carDef)` -> state `{s,x,v,vx,steer,alive,safe (seconds left unhittable),dist,ramLeft,charge (0..1),boost (0..1),stacks (0..5),stackT (s left of the shared boost timer),load (0..1, smoothed brake),bumpT,draft (0..1, slipstream strength, for the HUD),under (id of the semi whose trailer the player is under, else null),wx and wd (weave: x at the last counted close call, largest sideways distance since),gone:Map id->time removed,seen:Map id->time (cars already counted or touched),ramDist,railT,scrapeT,purgeT,sv (shove speed from a player contact, m/s, decays in about 0.5 s; the car moves at vx + sv),pc:Map peerId->contact state (private to player.js),hitId and hitT (the peer that pushed you hard and the seconds left of 3),hitBy (peer id of whoever pushed you in the 3 s before the crash, else null; set on a crash, cleared by spawn),car:carDef}`
 - `spawn(state,{s,x,v})` resets for a new run with safe = SAFE_TIME, dist = 0, stacks = 0
-- `step(state,input,dt,{road,traffic,t,peers})` -> array of events `{type:'crash'|'scrape'|'ram'|'flip'|'near'|'bump', id?, side?:-1|1, power?:0..1, count?:boolean}`. `t` is the time at the **start** of the step. `peers` is the `net.peers()` array (living, non-stale ones give the slipstream), or an empty array in solo. The array and the event objects are reused by the next call: consume them at once. `traffic.near()` results are pooled the same way: copy what you keep.
-- 'near' is a close call (see [../features/driving.md](../features/driving.md)); `count` is true when it earned a boost stage (full speed and enough weaving), false when it only fires sound and rumble. 'bump' is a graze that did not crash. Rules, limits and constants: the driving page.
+- `step(state,input,dt,{road,traffic,t,peers})` -> array of events `{type:'crash'|'scrape'|'ram'|'flip'|'near'|'bump', id?, side?:-1|1, power?:0..1, count?:boolean, peer?:boolean}`. `t` is the time at the **start** of the step. `peers` is the `net.peers()` array (living, non-stale ones give the slipstream and can be touched, see [../features/driving.md](../features/driving.md#contact-between-players)), or an empty array in solo; each entry needs `{id, car (index into CARS), s, x, v, vx, alive, safe, stale}`, a missing `vx` or `safe` counts as 0 / false. The array and the event objects are reused by the next call: consume them at once. `traffic.near()` results are pooled the same way: copy what you keep.
+- 'near' is a close call (see [../features/driving.md](../features/driving.md)); `count` is true when it earned a boost stage (full speed and enough weaving), false when it only fires sound and rumble. 'bump' is a graze that did not crash; with `peer` true it is a contact with another player (`id` = the peer id, `power` = the impulse as a share of 11 m/s, at least 0.1), with `peer` false (always for traffic) it is a graze on a traffic car. `hitBy`: see the state. Rules, limits and constants: the driving page.
 - `state.draft` (0..1) is the slipstream strength behind a player ahead; it rises in 0.5 s and falls in 1 s.
 
 ## src/input.js
@@ -83,14 +83,15 @@ Pure logic, no DOM or three.
 
 ## src/net.js
 
-`createNet({room, name, car, color}, {joinRoom, now}={})` -> `{time(), send({s,x,v,vx,alive,dist}), peers(), status, onchange, jumps, synced, unreachable, leave()}`. The second argument exists for tests (inject a fake `joinRoom` and clock). Rules and reasons: [../features/online.md](../features/online.md).
+`createNet({room, name, car, color}, {joinRoom, now}={})` -> `{time(), send({s,x,v,vx,alive,dist,safe}), peers(), status, onchange, jumps, synced, unreachable, leave()}`. The second argument exists for tests (inject a fake `joinRoom` and clock). Rules and reasons: [../features/online.md](../features/online.md).
 - `time()` shared seconds since room start. The clock slews towards the best estimate, only jumps forward, and the older room clock wins.
 - `jumps` counts forward jumps; `synced` is true after the first clock answer; `unreachable` is true when connection errors came up and no player is connected.
 - `send` is called every frame; it limits itself to NET_HZ and sends at once when `alive` changes.
-- `peers()` -> `[{id,name,car,color,s,x,v,alive,dist,ping,stale}]` already predicted to time(); the array and objects are reused.
+- `send`: `vx` is the total sideways speed (`player.vx + player.sv`), `safe` is `player.safe > 0` (protected).
+- `peers()` -> `[{id,name,car,color,s,x,v,vx,alive,safe,dist,ping,stale}]` already predicted to time() (`vx` decayed like the position extrapolation); the array and objects are reused.
 - `status` -> 'connecting'|'alone'|'connected'|'failed'
 - `leave()` -> Promise
-- Packet (`decodeLoc`): 56 bytes, 7 float64 `sent,s,x,v,vx,alive,dist`. Accepted: finite numbers, alive exactly 0 or 1, -1000 < s < 3e6, 0 <= v <= 200, |vx| <= 50, |x| <= 50, 0 <= dist <= 1e9. Anything else is dropped. Greeting (`cleanHi`): name stripped of control characters and `<>`, 16 characters at most; car and color clamped to 0..9.
+- Packet (`decodeLoc`): 64 bytes, 8 float64 `sent,s,x,v,vx,alive,dist,safe`; the older 56-byte packet without `safe` is still accepted and means not protected. Accepted: finite numbers, alive and safe exactly 0 or 1, -1000 < s < 3e6, 0 <= v <= 200, |vx| <= 50, |x| <= 50, 0 <= dist <= 1e9. Anything else is dropped. Greeting (`cleanHi`): name stripped of control characters and `<>`, 16 characters at most; car and color clamped to 0..9.
 - trystero is loaded with a dynamic import inside createNet, so tests can import the file in Node.
 
 ## src/ui.js
@@ -103,7 +104,7 @@ Pure logic, no DOM or three.
 
 ## src/main.js
 
-Not a module with an API. Wires the rest and owns the loop. Solo start: speed 45 m/s (`SOLO_V`) in the freest of the three lanes going your way (`traffic.js:pickLane`); re-entering a room (and joining when far from the group) puts you behind the best-placed living player at their speed, at the place `pickReentry` picks (8 to 44 m behind). In a room the spawn time is `net.time()`. Once per frame `net.peers()` is read and the same array feeds `step` (slipstream), the ranking and the chips. In a room the seed is `strSeed` of the lower-case room code. Test hook: `window.__game` exposes `{t, room, player, fx, net, traffic, road, info, auto}`; setting `auto` to an input object replaces real input.
+Not a module with an API. Wires the rest and owns the loop. Solo start: speed 45 m/s (`SOLO_V`) in the freest of the three lanes going your way (`traffic.js:pickLane`); re-entering a room (and joining when far from the group) puts you behind the best-placed living player at their speed, at the place `pickReentry` picks (8 to 44 m behind). In a room the spawn time is `net.time()`. Once per frame `net.peers()` is read and the same array feeds `step` (slipstream and player contact), the ranking and the chips. A crash with `player.hitBy` set shows the toast "<name> pushed you off the road" (ui.toast, name from the peer list); a peer 'bump' rumbles by its power; `audio.setCar?.(id)` is called in onStart before `audio.resume()`. In a room the seed is `strSeed` of the lower-case room code. Test hook: `window.__game` exposes `{t, room, player, fx, net, traffic, road, info, auto}`; setting `auto` to an input object replaces real input.
 
 ## src/cars
 

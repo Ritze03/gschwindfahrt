@@ -18,6 +18,10 @@ Pass a car without touching it for a close call. Drive at your top speed and cha
 
 Weave, do not hug the lane line. The mirror shows the road behind, and the ranking and two chips show how far ahead and behind your friends are.
 
+## Other players
+
+Players are solid. Steer into a friend and you shove them sideways (and bounce back), run into one from behind and the front car is pushed on while you lose speed; heavy cars (Van, Pickup) shove more, the Micro less, and the ram cars shove extra hard. A big speed difference also kicks the front car to the side, so you can ram someone into the rail or into traffic: if they crash soon after, they see who pushed them. Normal bumper to bumper driving in the slipstream is harmless, and nobody can be touched during the 2 seconds of protection after a respawn.
+
 ## Slipstream
 
 Right behind another player you sit in their slipstream: less drag and a little extra speed. "Slipstream" shows on screen while it works.

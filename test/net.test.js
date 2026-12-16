@@ -6,7 +6,7 @@ import { applySample, encodeLoc, decodeLoc, cleanHi, SendGate, ClockFilter, Shar
 let seed = 7; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
 
 test('encode/decode round trip keeps double precision', () => {
-  const st = { s: 1234567.89, x: -3.25, v: 88.5, vx: 2, alive: true, dist: 98765.4321 };
+  const st = { s: 1234567.89, x: -3.25, v: 88.5, vx: 2, alive: true, dist: 98765.4321, safe: true };
   const d = decodeLoc(encodeLoc(1234.5, st));
   assert.deepEqual(d, { sent: 1234.5, ...st });
   const b = encodeLoc(1, st), shifted = new Uint8Array(b.length + 3); shifted.set(b, 3);
@@ -291,4 +291,33 @@ test('leaving during the join leaks no timer and leaves the room', async (t) => 
   assert.equal(left, 1);
   t.mock.timers.tick(10000); // an interval left behind would call clk.send
   assert.equal(fj.actions.clk.sent.length, 0);
+});
+
+test('protection flag: round trip, old 56-byte packet counts as not protected, junk value dropped', () => {
+  const st = { s: 10, x: 1, v: 30, vx: -2, alive: true, dist: 5 };
+  assert.equal(decodeLoc(encodeLoc(1, { ...st, safe: true })).safe, true);
+  assert.equal(decodeLoc(encodeLoc(1, { ...st, safe: false })).safe, false);
+  assert.equal(decodeLoc(encodeLoc(1, st)).safe, false);
+  const old = encodeLoc(1, { ...st, safe: true }).slice(0, 56);   // sent before the flag existed
+  const d = decodeLoc(old); assert.equal(d.safe, false); assert.equal(d.s, 10); assert.equal(d.vx, -2);
+  const bad = encodeLoc(1, st); new DataView(bad.buffer).setFloat64(56, 2); assert.equal(decodeLoc(bad), null);
+  new DataView(bad.buffer).setFloat64(56, NaN); assert.equal(decodeLoc(bad), null);
+  assert.equal(decodeLoc(encodeLoc(1, st).slice(0, 60)), null);
+  assert.equal(decodeLoc(new Uint8Array(72)), null);
+});
+
+test('peers() carries safe and the predicted sideways speed', async () => {
+  const fj = fakeJoin(); let ms = 1000;
+  const net = createNet({ room: 'abc', name: 'me', car: 1, color: 2 }, { joinRoom: fj.joinRoom, now: () => ms });
+  await tick();
+  fj.room.j({ peerId: 'p1', userId: 'p1' });
+  const t = net.time();
+  fj.actions.loc.h(encodeLoc(t, { s: 100, x: 1, v: 10, vx: 4, alive: true, dist: 5, safe: true }), { peerId: 'p1' });
+  let p = net.peers()[0];
+  assert.equal(p.safe, true); assert.ok(Math.abs(p.vx - 4) < 0.1);
+  ms += 500;
+  p = net.peers()[0]; assert.ok(p.vx < 1, 'sideways speed decays like the position extrapolation');
+  fj.actions.loc.h(encodeLoc(net.time(), { s: 120, x: 1, v: 10, vx: 0, alive: true, dist: 6 }), { peerId: 'p1' });
+  assert.equal(net.peers()[0].safe, false);
+  await net.leave();
 });

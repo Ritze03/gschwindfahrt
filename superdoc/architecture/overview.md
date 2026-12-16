@@ -12,7 +12,7 @@ Single browser thread. Fixed-step simulation (`STEP` = 1/120 s) inside a `reques
 
 ## Data flow
 
-input -> `player.step` (uses `road`, `traffic`, shared time `net.time()`) -> events to `effects` and `audio`. Player state `{s,x,v,vx,alive,dist}` -> `net.send`. Events (`near`, `bump`, `scrape`, `ram`, `flip`, `crash`) go to `effects`, `audio` and rumble; `ram` and `flip` also add a knocked car to `fleet`. `net.peers()` and `traffic.near()` -> `fleet.update`. Camera is placed from `road.toWorld(s,x)`; `world` and `effects` draw. Road, traffic and cars are pure functions of the seed and time, so only (s, x) positions are networked.
+input -> `player.step` (uses `road`, `traffic`, shared time `net.time()`) -> events to `effects` and `audio`. Player state `{s,x,v,vx+sv,alive,dist,safe}` -> `net.send`; `net.peers()` -> `step` for slipstream and player contact. Events (`near`, `bump`, `scrape`, `ram`, `flip`, `crash`) go to `effects`, `audio` and rumble; `ram` and `flip` also add a knocked car to `fleet`. `net.peers()` and `traffic.near()` -> `fleet.update`. Camera is placed from `road.toWorld(s,x)`; `world` and `effects` draw. Road, traffic and cars are pure functions of the seed and time, so only (s, x) positions are networked.
 
 ## Module map
 

@@ -1,5 +1,6 @@
 import { SAFE_TIME, HIT_SCALE, HALF_ROAD } from './config.js';
 import { UNDER } from './trucks.js';
+import { CARS } from './cars/index.js';
 
 // Tuning
 const PULL = 1.05, TAPER = 7;         // accel = stats.accel * PULL * (1 - (v/top)^TAPER)
@@ -27,13 +28,23 @@ const REAR = -UNDER.cab[1], UNDER_IN = 4;
 const DRAFT_NEAR = 4, DRAFT_FULL = 20, DRAFT_FAR = 45, DRAFT_SIDE = 1.6, DRAFT_MIN_V = 20, DRAFT_UP = 2, DRAFT_DOWN = 1;  // slipstream window m, rise and fall per s
 const DRAFT_TOP = 0.1, DRAFT_PULL = 0.3, DRAFT_DRAG = 0.5;  // full draft: top speed, acceleration, less coasting drag
 
+// Contact with other players. Each browser changes only its own car; the other one does the same from its side.
+const MASS = { micro: 0.6, pickup: 1.4, van: 1.5 };  // everything else 1
+const P_BOUNCE = 0.5, SHOVE_TAU = 0.5, SHOVE_MAX = 11, SHOVE_MIN_U = 1;  // side: bounce, decay s of the shove speed, m/s cap per contact, closing m/s needed
+const P_GAP = 0.3, P_SEP = 3, P_RUB = 3, RAM_SHOVE = 1.5;  // s between impulses of one pair, soft push-apart m/s, side friction m/s^2, ram cars shove this much harder
+const REAR_K = 1.1, REAR_MAX = 30, REAR_MIN = 0.5;  // from behind: share of the speed difference, m/s cap, closing m/s needed
+const KICK_FROM = 15, KICK_K = 0.3, KICK_MAX = 8, WEDGE_FROM = 12, WEDGE_FWD = 1.3, WEDGE_KICK = 2;  // sideways kick above this difference, per m/s, cap; wedge strikes from behind
+const BUMP_MIN = 0.1, BUMP_HARD = 0.3, BUMP_QUIET = 1;  // impulse (share of SHOVE_MAX) from which a bump event fires: rubbing stays quiet
+const VX_MEM = 0.4, LAG = 0.06, LAG_MAX = 0.7;  // s how long the peer's extreme sideways speed is remembered; widening of the box per m/s of closing, cap m
+const JUMP_S = 2.5, JUMP_X = 1.2, HIT_MEMORY = 3, PAIR_FORGET = 10;  // peer position jump that cancels a contact (m), seconds a hit stays the cause of a crash
+
 const EV = [];
-const POOL = Array.from({ length: 16 }, () => ({ type: '', id: undefined, side: 0, power: 0, count: false }));
+const POOL = Array.from({ length: 16 }, () => ({ type: '', id: undefined, side: 0, power: 0, count: false, peer: false }));
 let poolI = 0;
 const clamp = (a, lo, hi) => (a < lo ? lo : a > hi ? hi : a);
-function emit(type, id, side, power, count = false) {
+function emit(type, id, side, power, count = false, peer = false) {
   const e = POOL[poolI++ & 15];
-  e.type = type; e.id = id; e.side = side; e.power = power; e.count = count;
+  e.type = type; e.id = id; e.side = side; e.power = power; e.count = count; e.peer = peer;
   EV.push(e);
 }
 const hits = [];
@@ -48,7 +59,7 @@ function hitCar(st, c, side, closing, t) {
     st.gone.set(c.id, t); st.charge = 0; st.boost = Math.min(1, st.boost + 0.5); st.safe = AFTER_HIT_SAFE;
     emit('flip', c.id, side, p);
   } else {
-    st.alive = false; st.stacks = 0; st.stackT = 0;
+    st.alive = false; st.stacks = 0; st.stackT = 0; st.hitBy = st.hitT > 0 ? st.hitId : null;
     emit('crash', c.id, side, p);
     return true;
   }
@@ -85,17 +96,102 @@ function nearCall(st, c, dx, t, top0) {
   emit('near', c.id, c.x >= st.x ? 1 : -1, clamp(1 - Math.max(gap, 0) / NEAR_GAP, 0, 1), count);
 }
 
+// A steady push (small impulses again and again) stays quiet: one event per second unless it is a hard hit.
+function bumpEv(pc, t, id, side, power) {
+  if (power < BUMP_HARD && t - pc.evT < BUMP_QUIET) return;
+  pc.evT = t; emit('bump', id, side, clamp(power, 0.1, 1), false, true);
+}
+function keep(pc, touch, dS, dX) { pc.has = true; pc.touch = touch; pc.rs = dS; pc.rx = dX; }
+
+// Contact with the other players (see driving.md). Reads only `peers`, changes only `st`.
+function contacts(st, peers, dt, t, lim) {
+  const k = st.car.stats, pl = st.car.length / 2 * HIT_SCALE, pw = k.width / 2 * HIT_SCALE;
+  const mA = MASS[st.car.id] ?? 1;
+  for (let i = 0; i < peers.length; i++) {
+    const p = peers[i], q = CARS[p.car] ?? CARS[0];
+    let pc = st.pc.get(p.id);
+    if (!pc) st.pc.set(p.id, pc = { at: t, has: false, ps: 0, px: 0, pt: 0, rs: 0, rx: 0, vlo: 0, vhi: 0, loT: 0, hiT: 0, evT: -9, sep: false, touch: false, side: false, cd: 0 });
+    pc.at = t; pc.cd -= dt;
+    const pvx = p.vx || 0;   // the peer's sideways speed with a short memory of its extremes: its packet about a bounce arrives after our own contact
+    if (!pc.has) { pc.vlo = pc.vhi = pvx; pc.loT = pc.hiT = t; }
+    else {
+      if (pvx <= pc.vlo || t - pc.loT > VX_MEM) { pc.vlo = pvx; pc.loT = t; }
+      if (pvx >= pc.vhi || t - pc.hiT > VX_MEM) { pc.vhi = pvx; pc.hiT = t; }
+    }
+    const dS = p.s - st.s, dX = p.x - st.x, aS = Math.abs(dS), aX = Math.abs(dX);
+    const sd = dX >= 0 ? 1 : -1, vB = sd > 0 ? pc.vlo : pc.vhi, u = (st.vx + st.sv - vB) * sd;
+    // the peer is drawn from old packets, so it lags behind where it really is: its sideways approach widens the box a little
+    const reachS = pl + q.length / 2 * HIT_SCALE, reachX = pw + q.stats.width / 2 * HIT_SCALE + clamp(-vB * sd * LAG, 0, LAG_MAX);
+    let jump = false;
+    if (pc.has && (p.s !== pc.ps || p.x !== pc.px)) {   // the array changes once per frame, not per step
+      const dt2 = Math.max(t - pc.pt, dt);
+      jump = Math.abs(p.s - pc.ps - p.v * dt2) > JUMP_S || Math.abs(p.x - pc.px) > JUMP_X;
+      pc.ps = p.s; pc.px = p.x; pc.pt = t;
+    } else if (!pc.has) { pc.ps = p.s; pc.px = p.x; pc.pt = t; }
+    if (!p.alive || p.stale) { pc.sep = false; keep(pc, false, dS, dX); continue; }
+    const over = aS < reachS && aX < reachX;
+    if (p.safe || st.safe > 0) { if (p.safe || st.safe > AFTER_HIT_SAFE) pc.sep = false; keep(pc, over, dS, dX); continue; }
+    if (!over) { pc.sep = true; keep(pc, false, dS, dX); continue; }
+    if (!pc.sep || jump) { keep(pc, true, dS, dX); continue; }   // overlapping since the protection or a jump: no contact until apart once
+    if (!pc.touch) {                                  // fresh contact: the axis entered last decides
+      const onS = Math.abs(pc.rs) < reachS, onX = Math.abs(pc.rx) < reachX;
+      if (onS !== onX) pc.side = onS;
+      else {
+        const fS = (Math.abs(pc.rs) - reachS) / Math.max(Math.abs(pc.rs) - aS, 1e-6);
+        const fX = (Math.abs(pc.rx) - reachX) / Math.max(Math.abs(pc.rx) - aX, 1e-6);
+        pc.side = fX > fS;
+      }
+    }
+    const mB = MASS[q.id] ?? 1, M = mA + mB, ram = q.ability === 'ram' ? RAM_SHOVE : 1;
+    const go = pc.cd <= 0;
+    let power = 0, pushed = false;
+    if (pc.side) {
+      if (go && u > SHOVE_MIN_U) {
+        const dv = Math.min(SHOVE_MAX, (1 + P_BOUNCE) * mB / M * u * ram);
+        st.sv = clamp(st.sv - sd * dv, -SHOVE_MAX * 1.3, SHOVE_MAX * 1.3);
+        power = dv / SHOVE_MAX; pushed = -vB * sd > 1;
+      }
+      if (u > -SHOVE_MIN_U) st.v = Math.max(0, st.v - P_RUB * dt);
+      const m = Math.max(0, Math.min(reachX - aX, P_SEP * 2 * mB / M * dt));
+      st.x = clamp(st.x - sd * m, -lim, lim); st.wx -= sd * m;
+      if (go && power > BUMP_MIN) bumpEv(pc, t, p.id, sd, power);
+    } else {
+      const behind = dS > 0, closing = behind ? st.v - p.v : p.v - st.v;
+      if (go && closing > REAR_MIN) {
+        if (behind) { const dv = Math.min(REAR_MAX, REAR_K * closing * mB / M); st.v = Math.max(0, st.v - dv); power = dv / SHOVE_MAX; }
+        else {
+          const wedge = q.ability === 'flip' && closing > WEDGE_FROM, f = ram * (wedge ? WEDGE_KICK : 1);
+          const dv = Math.min(REAR_MAX, REAR_K * closing * mB / M * (wedge ? WEDGE_FWD : 1));
+          st.v += dv; power = dv / SHOVE_MAX;
+          if (closing > KICK_FROM) {
+            const kick = Math.min(KICK_MAX * f, KICK_K * (closing - KICK_FROM) * 2 * mB / M * f), dir = Math.abs(dX) > 0.05 ? (dX < 0 ? 1 : -1) : (st.x > 0 ? -1 : 1);
+            st.sv = clamp(st.sv + dir * kick, -SHOVE_MAX * 1.3, SHOVE_MAX * 1.3);
+          }
+          pushed = closing > 5;
+        }
+      }
+      const m = Math.max(0, Math.min(reachS - aS, P_SEP * 2 * mB / M * dt)), d = behind ? -m : m;
+      st.s += d; st.dist += d;
+      if (go && power > BUMP_MIN) bumpEv(pc, t, p.id, dX >= 0 ? 1 : -1, power);
+    }
+    if (go && power > 0) { pc.cd = P_GAP; if (pushed) { st.hitId = p.id; st.hitT = HIT_MEMORY; } }
+    keep(pc, true, dS, dX);
+  }
+}
+
 export function createPlayer(carDef) {
   const st = { s: 0, x: 0, v: 0, vx: 0, steer: 0, alive: true, safe: 0, dist: 0, ramLeft: 0,
     charge: 1, boost: 0, stacks: 0, stackT: 0, gone: new Map(), car: carDef,
-    seen: new Map(), ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0, draft: 0, wx: 0, wd: Infinity, under: null };
+    seen: new Map(), ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0, draft: 0, wx: 0, wd: Infinity, under: null,
+    sv: 0, pc: new Map(), hitT: 0, hitId: null, hitBy: null };
   st.ramLeft = carDef.stats.ram;
   return st;
 }
 
 export function spawn(st, { s, x, v }) {
   Object.assign(st, { s, x, v, vx: 0, steer: 0, alive: true, safe: SAFE_TIME, dist: 0,
-    ramLeft: st.car.stats.ram, charge: 1, boost: 0, stacks: 0, stackT: 0, ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0, draft: 0, wx: 0, wd: Infinity, under: null });
+    ramLeft: st.car.stats.ram, charge: 1, boost: 0, stacks: 0, stackT: 0, ramDist: 0, railT: 0, scrapeT: 0, purgeT: 0, load: 0, bumpT: 0, draft: 0, wx: 0, wd: Infinity, under: null, sv: 0, hitT: 0, hitId: null, hitBy: null });
+  st.pc.clear();
   st.gone.clear();
   st.seen.clear();
 }
@@ -158,7 +254,10 @@ export function step(st, input, dt, { road, traffic, t, peers }) {
   const tau = TAU * (1 - LOAD_TAU_CUT * le) / clamp(grip, 0.25, 1);
   st.vx += (target - st.vx) * (dt / (tau + dt));
   st.steer += (clamp(input.steer, -1, 1) - st.steer) * Math.min(1, dt / 0.06);
-  st.x += st.vx * dt;
+  st.sv *= 1 - dt / (SHOVE_TAU + dt);   // shove from a player contact: decays on its own, steering cannot cancel it
+  const sx = st.sv * dt;
+  st.x += st.vx * dt + sx;
+  st.wx += sx;                           // a shove is not weaving
   const wd = Math.abs(st.x - st.wx);
   if (wd > st.wd) st.wd = wd;
   const ds = st.v * dt;
@@ -169,26 +268,29 @@ export function step(st, input, dt, { road, traffic, t, peers }) {
   st.railT = Math.max(0, st.railT - dt);
   st.scrapeT = Math.max(0, st.scrapeT - dt);
   st.bumpT = Math.max(0, st.bumpT - dt);
+  st.hitT = Math.max(0, st.hitT - dt);
   st.charge = Math.min(1, st.charge + ds / FLIP_REFILL);
   if (st.ramLeft < k.ram) {
     st.ramDist += ds;
     if (st.ramDist >= RAM_REFILL) { st.ramLeft++; st.ramDist = 0; }
   } else st.ramDist = 0;
 
-  // Guard rails
   const lim = HALF_ROAD - k.width / 2;
+  if (peers && peers.length) contacts(st, peers, dt, t, lim);
+
+  // Guard rails
   if (Math.abs(st.x) > lim - 0.01) {
     const side = st.x > 0 ? 1 : -1;
-    const vin = st.vx * side;
+    const vin = (st.vx + st.sv) * side;
     const first = st.railT <= 0;
     st.railT = RAIL_GRACE;
     st.x = side * lim;
-    if (vin > 0) st.vx = 0;
+    if (vin > 0) { st.vx = 0; st.sv = 0; }
     if (k.rail >= 1) {
       st.boost = Math.min(1, st.boost + 0.15 * dt);
       if (st.scrapeT <= 0) { st.scrapeT = 0.1; emit('scrape', undefined, side, clamp(st.v / 100, 0, 1)); }
     } else if (first && vin > RAIL_LIMIT * k.steer * lk && st.v > RAIL_CRASH_V) {
-      st.alive = false; st.stacks = 0; st.stackT = 0;
+      st.alive = false; st.stacks = 0; st.stackT = 0; st.hitBy = st.hitT > 0 ? st.hitId : null;
       emit('crash', undefined, side, clamp(st.v / 100, 0, 1));
       return EV;
     } else {
@@ -237,7 +339,7 @@ export function step(st, input, dt, { road, traffic, t, peers }) {
             sideHit = fX > fS;
           }
           let impact, limit;
-          if (sideHit) { impact = Math.max(0, st.vx * side); limit = SIDE_CRASH; }
+          if (sideHit) { impact = Math.max(0, (st.vx + st.sv) * side); limit = SIDE_CRASH; }
           else {
             const q = Math.min(1, (wsum - dx) / (Math.min(k.width, c.w) * HIT_SCALE) / CORNER_FULL);
             impact = Math.max(0, closing) * q * q; limit = (CRASH_RATIO - 1) * Math.abs(c.v);
@@ -282,6 +384,7 @@ export function step(st, input, dt, { road, traffic, t, peers }) {
   if (st.purgeT >= 1) {
     st.purgeT = 0;
     for (const m of [st.gone, st.seen]) for (const [id, at] of m) if (t - at > FORGET) m.delete(id);
+    for (const [id, pc] of st.pc) if (t - pc.at > PAIR_FORGET) st.pc.delete(id);
   }
   return EV;
 }

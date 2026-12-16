@@ -1,27 +1,29 @@
 import { HALF_ROAD, NET_HZ } from './config.js';
 
 const APP_ID = 'gschwindfahrt-v1';
-const LOC_BYTES = 56;
+const LOC_BYTES = 64, LOC_BYTES_OLD = 56;
 const BLEND = 0.15, VX_TAU = 0.25, MAX_AGE = 1, SNAP = 60;
 const STALE = 2.5, DROP = 8;
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const int09 = (v) => (Number.isFinite(v) ? clamp(Math.round(v), 0, 9) : 0);
 
-// Packet: 7 float64: sent, s, x, v, vx, alive, dist
-export function encodeLoc(sent, { s, x, v, vx, alive, dist }) {
+// Packet: 8 float64: sent, s, x, v, vx (total sideways speed, shove included), alive, dist, safe (protected).
+// The older 56-byte packet without `safe` still decodes (as not protected).
+export function encodeLoc(sent, { s, x, v, vx, alive, dist, safe }) {
   const b = new Uint8Array(LOC_BYTES), d = new DataView(b.buffer);
-  [sent, s, x, v, vx, alive ? 1 : 0, dist].forEach((n, i) => d.setFloat64(i * 8, n));
+  [sent, s, x, v, vx, alive ? 1 : 0, dist, safe ? 1 : 0].forEach((n, i) => d.setFloat64(i * 8, n));
   return b;
 }
 export function decodeLoc(b) {
-  if (!(b instanceof Uint8Array) || b.length !== LOC_BYTES) return null;
-  const d = new DataView(b.buffer, b.byteOffset, b.length), n = [];
-  for (let i = 0; i < 7; i++) { const f = d.getFloat64(i * 8); if (!Number.isFinite(f)) return null; n.push(f); }
+  if (!(b instanceof Uint8Array) || (b.length !== LOC_BYTES && b.length !== LOC_BYTES_OLD)) return null;
+  const d = new DataView(b.buffer, b.byteOffset, b.length), n = [], cnt = b.length / 8;
+  for (let i = 0; i < cnt; i++) { const f = d.getFloat64(i * 8); if (!Number.isFinite(f)) return null; n.push(f); }
   if (n[5] !== 0 && n[5] !== 1) return null;
+  if (cnt === 8 && n[7] !== 0 && n[7] !== 1) return null;
   const [, s, x, v, vx, , dist] = n;
   if (!(s > -1000 && s < 3e6 && v >= 0 && v <= 200 && Math.abs(vx) <= 50 && Math.abs(x) <= 50 && dist >= 0 && dist <= 1e9)) return null;
-  return { sent: n[0], s: n[1], x: n[2], v: n[3], vx: n[4], alive: n[5] === 1, dist: n[6] };
+  return { sent: n[0], s: n[1], x: n[2], v: n[3], vx: n[4], alive: n[5] === 1, dist: n[6], safe: n[7] === 1 };
 }
 export function cleanHi(m) {
   if (!m || typeof m !== 'object') return null;
@@ -80,7 +82,7 @@ export function applySample(clock, filter, rtt, offset, followOk) {
 
 // Predicts a remote car to the present and hides corrections by a decaying error.
 export class Track {
-  constructor() { this.has = false; this.sent = -Infinity; this.es = 0; this.ex = 0; this.errT = 0; this.alive = true; }
+  constructor() { this.has = false; this.sent = -Infinity; this.es = 0; this.ex = 0; this.errT = 0; this.alive = true; this.safe = false; }
   _pred(t, o) {
     const age = clamp(t - this.sent, 0, MAX_AGE);
     o.s = this.s + this.v * age;
@@ -102,7 +104,7 @@ export class Track {
     return true;
   }
   _set(p) {
-    this.sent = p.sent; this.s = p.s; this.x = p.x; this.v = p.v; this.vx = p.vx; this.alive = p.alive; this.dist = p.dist;
+    this.sent = p.sent; this.s = p.s; this.x = p.x; this.v = p.v; this.vx = p.vx; this.alive = p.alive; this.dist = p.dist; this.safe = p.safe;
   }
   view(t, o) {
     this._pred(t, o);
@@ -146,7 +148,7 @@ export function createNet({ room, name, car, color }, { joinRoom: injected, now:
   const smallest = () => { let m = selfId; for (const id of peers.keys()) if (id < m) m = id; return m; };
 
   const newPeer = (id) => ({
-    id, name: 'Player', car: 0, color: 0, s: 0, x: 0, v: 0, alive: true, dist: 0, ping: 0, stale: false,
+    id, name: 'Player', car: 0, color: 0, s: 0, x: 0, v: 0, vx: 0, safe: false, alive: true, dist: 0, ping: 0, stale: false,
     track: new Track(), filter: new ClockFilter(), met: false, reqs: new Map(), busy: false, recv: nowMs(),
   });
 
@@ -234,7 +236,8 @@ export function createNet({ room, name, car, color }, { joinRoom: injected, now:
     for (const p of peers.values()) {
       if (!p.track.has || now - p.recv > DROP * 1000) continue;
       p.track.view(t, view);
-      p.s = view.s; p.x = view.x; p.v = p.track.v; p.alive = p.track.alive; p.dist = p.track.dist;
+      p.s = view.s; p.x = view.x; p.v = p.track.v; p.safe = p.track.safe;
+      p.vx = p.track.vx * Math.exp(-clamp(t - p.track.sent, 0, MAX_AGE) / VX_TAU); p.alive = p.track.alive; p.dist = p.track.dist;
       p.stale = now - p.recv > STALE * 1000;
       list[n++] = p;
     }

@@ -70,7 +70,7 @@ const ui = createUI(document.getElementById('ui'), {
     cockpit.setVisible(true); fx.setMirror(true);
     knocked.length = 0; soloT = 0; acc = 0; joinDone = false; farToast = false; unreachToast = false; seenJumps = 0;
     startedAt = performance.now() / 1000;
-    running = true; ui.showHud(); audio.resume();
+    running = true; ui.showHud(); audio.setCar?.(CARS[o.car].id); audio.resume();
   },
   onMenu() { goMenu(); },
   onMute() { audio.setMuted(!audio.muted); return audio.muted; },
@@ -118,14 +118,20 @@ function nearestLiving(peers) {
   return bp;
 }
 
+// A crash within 3 s of a hard player contact: say who it was (st.hitBy is a peer id).
+function blame() {
+  if (!room || player.hitBy == null) return;
+  for (const p of net.peers()) if (p.id === player.hitBy) { ui.toast(`${p.name} pushed you off the road`); return; }
+}
+
 let curT = 0, hop = 0; // hop: seconds left of the camera bump after a flip
 function onEvent(ev) {
   fx.event(ev); audio.event(ev);
   switch (ev.type) {
     case 'near': input.rumble(0.15, 60); break; // count:false = no boost stage; fx skips the animation
     case 'scrape': input.rumble(0.25, 80); break;
-    case 'bump': input.rumble(0.4, 120); break;
-    case 'crash': input.rumble(1, 400); crashAt = performance.now() / 1000; crashS = player.s; saveBest(); break;
+    case 'bump': input.rumble(ev.peer ? 0.1 + 0.3 * ev.power : 0.4, 120); break;
+    case 'crash': input.rumble(1, 400); blame(); crashAt = performance.now() / 1000; crashS = player.s; saveBest(); break;
     case 'ram': case 'flip': {
       input.rumble(ev.type === 'ram' ? 0.7 : 0.8, 200);
       if (ev.type === 'flip') hop = 0.35;
@@ -179,7 +185,7 @@ function frame(nowMs) {
       if (inp.action && far) reenter(player.s);
     }
     if (!player.alive && inp.action && sec - crashAt > 0.6) reenter(crashS);
-    if (room) net.send({ s: player.s, x: player.x, v: player.v, vx: player.vx, alive: player.alive, dist: player.dist });
+    if (room) net.send({ s: player.s, x: player.x, v: player.v, vx: player.vx + player.sv, alive: player.alive, dist: player.dist, safe: player.safe > 0 });
     s = player.s; x = player.x; t = room ? net.time() : soloT;
   }
 
